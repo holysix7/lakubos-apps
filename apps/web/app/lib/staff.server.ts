@@ -157,7 +157,7 @@ export async function loginStaff(
   if (!found || !member) reject(401, "Kode warung, username, atau PIN salah");
   const { store } = found;
   if (input.knownStoreId && input.knownStoreId !== store.id) {
-    reject(409, "Data di HP ini milik warung lain. Hapus data app dulu kalau mau pindah warung.");
+    reject(409, "Data di HP ini milik warung lain. Keluar dulu dari warung itu kalau mau pindah.");
   }
 
   const token = randomBytes(32).toString("base64url");

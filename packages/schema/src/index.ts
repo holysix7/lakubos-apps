@@ -138,6 +138,17 @@ export const storeSnapshot = z.object({
 });
 export type StoreSnapshot = z.infer<typeof storeSnapshot>;
 
+export const catalog = z.object({
+  /** Sidik jari isi katalog. HP mengirimnya balik supaya server tahu katalognya masih sama. */
+  version: z.string(),
+  items: z.array(productPayload.extend({ stock: z.number().int() })),
+});
+export type Catalog = z.infer<typeof catalog>;
+
+/** Jawaban tiap sync. `catalog` null = tidak ada yang berubah sejak versi yang dipunya HP. */
+export const storeResponse = storeSnapshot.extend({ catalog: catalog.nullable() });
+export type StoreResponse = z.infer<typeof storeResponse>;
+
 export const loginRequest = z.object({
   storeCode,
   username,
@@ -156,6 +167,9 @@ export const loginResponse = z.object({
   snapshot: storeSnapshot,
 });
 export type LoginResponse = z.infer<typeof loginResponse>;
+
+export const logoutResponse = z.object({ ok: z.literal(true) });
+export type LogoutResponse = z.infer<typeof logoutResponse>;
 
 export const verifyPinRequest = z.object({ staffId: id, pin });
 export const verifyPinResponse = z.object({ mustChangePin: z.boolean(), pinVersion: z.number().int() });

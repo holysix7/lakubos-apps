@@ -125,7 +125,7 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
 
   await page.getByRole("button", { name: "Reset PIN Siti" }).click();
   await expect(page.getByTestId("new-pin")).not.toHaveText(pin);
-  const siti = (await api.store()).staff.find((member) => member.username === "siti")!;
+  const siti = (await api.store(null)).staff.find((member) => member.username === "siti")!;
   expect(siti.pinVersion).toBe(2);
   await expect(api.verifyPin(siti.id, pin)).rejects.toMatchObject({ status: 403 });
   const newPin = await page.getByTestId("new-pin").innerText();
@@ -147,6 +147,22 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
   await expect(firstProduct).toContainText("Beras 5 kg");
   await page.getByRole("button", { name: "Harga jual" }).click();
   await expect(firstProduct).toContainText("Kopi Susu");
+
+  // Produk yang ditambah dan diubah di web ikut turun ke HP.
+  await page.getByRole("link", { name: "Tambah produk" }).click();
+  await page.getByLabel("Nama produk").fill("Teh Botol");
+  await page.getByLabel(/^SKU/).fill("8991");
+  await page.getByLabel("Harga modal (Rp)").fill("3000");
+  await page.getByLabel("Harga jual (Rp)").fill("5000");
+  await page.getByLabel("Stok awal").fill("24");
+  await page.getByRole("button", { name: "Simpan" }).click();
+  await page.getByRole("link", { name: "Teh Botol" }).click();
+  await page.getByLabel("Jumlah").fill("6");
+  await page.getByRole("button", { name: "Ubah stok" }).click();
+  await expect(page.getByText("Stok sekarang: 30")).toBeVisible();
+  const { catalog } = await api.store(null);
+  expect(catalog!.items.find((item) => item.name === "Teh Botol")).toMatchObject({ stock: 30, price: 5000 });
+  expect((await api.store(catalog!.version)).catalog).toBeNull();
 
   await page.getByRole("link", { name: "Transaksi" }).click();
   await expect(page.getByText("Batal: Salah input")).toBeVisible();
@@ -177,6 +193,10 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
   await expect(page.getByRole("status")).toContainText("Koneksi putus", { timeout: 15_000 });
   await expect(page.getByText("Rp45.000", { exact: true })).toBeVisible();
   await page.unroute("**/live/**");
+
+  // HP keluar dari warung: tokennya langsung mati.
+  await api.logout();
+  await expect(api.store(null)).rejects.toMatchObject({ status: 401 });
 
   // Sesi habis di tengah jalan: kembali ke halaman login, bukan diam dengan data lama.
   await page.context().clearCookies();

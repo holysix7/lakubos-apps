@@ -1,7 +1,8 @@
 import { PLAN_LIMITS } from "@lakubos/core";
+import type { Catalog, SyncEvent } from "@lakubos/schema";
 import { type Ctx, type Db, UserError } from "./context";
 import { enqueue } from "./outbox";
-import { getPlan } from "./settings";
+import { getPlan, putSetting } from "./settings";
 import { requirePermission } from "./users";
 
 export interface Product {
@@ -136,4 +137,69 @@ async function changeStock(
     createdAt,
   ]);
   await enqueue(ctx, db, { type: "STOCK_MOVED", payload: { id, productId, type, qty, note, createdAt } });
+}
+
+/** Samakan produk dan stok dengan server. Perubahan di HP yang belum terkirim tetap dipertahankan. */
+export async function applyCatalog(ctx: Ctx, { version, items }: Catalog): Promise<void> {
+  await ctx.tx(async (db) => {
+    const { edited, stockDelta } = await pendingChanges(db);
+    const local = new Map((await db.all<Product>("SELECT * FROM products")).map((p) => [p.id, p]));
+    const changed = items
+      .filter((item) => !edited.has(item.id))
+      .map((item) => ({
+        ...item,
+        sku: item.sku || null,
+        active: Number(item.active),
+        stock: item.stock + (stockDelta.get(item.id) ?? 0),
+      }))
+      .filter((next) => {
+        const old = local.get(next.id);
+        return !old || PRODUCT_FIELDS.some((field) => old[field] !== next[field]);
+      });
+
+    // SKU harus unik di HP. Dikosongkan dulu, supaya dua produk yang bertukar SKU tidak bentrok.
+    for (const { id } of changed) {
+      await db.run("UPDATE products SET sku = NULL WHERE id = ?", [id]);
+      local.delete(id);
+    }
+    const usedSkus = new Set([...local.values()].map((p) => p.sku));
+    for (const p of changed) {
+      const sku = usedSkus.has(p.sku) ? null : p.sku;
+      if (sku) usedSkus.add(sku);
+      await db.run(
+        `INSERT INTO products (id, sku, name, price, cost, stock, active) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET sku = excluded.sku, name = excluded.name, price = excluded.price,
+           cost = excluded.cost, stock = excluded.stock, active = excluded.active`,
+        [p.id, sku, p.name, p.price, p.cost, p.stock, p.active],
+      );
+    }
+    await putSetting(db, "catalogVersion", version);
+  });
+}
+
+const PRODUCT_FIELDS = ["sku", "name", "price", "cost", "stock", "active"] as const;
+
+/** Perubahan yang masih antre di HP, jadi belum terhitung di angka server. */
+async function pendingChanges(db: Db) {
+  const edited = new Set<string>();
+  const stockDelta = new Map<string, number>();
+  const move = (productId: string, qty: number) =>
+    stockDelta.set(productId, (stockDelta.get(productId) ?? 0) + qty);
+  const rows = await db.all<{ type: string; payload: string }>(
+    "SELECT type, payload FROM outbox WHERE status = 'PENDING' ORDER BY seq",
+  );
+  for (const row of rows) {
+    const event = { type: row.type, payload: JSON.parse(row.payload) } as SyncEvent;
+    if (event.type === "PRODUCT_SAVED") edited.add(event.payload.id);
+    if (event.type === "STOCK_MOVED") move(event.payload.productId, event.payload.qty);
+    if (event.type === "SALE_CREATED") for (const i of event.payload.items) move(i.productId, -i.qty);
+    if (event.type === "SALE_VOIDED") {
+      const items = await db.all<{ product_id: string; qty: number }>(
+        "SELECT product_id, qty FROM sale_items WHERE sale_id = ?",
+        [event.payload.saleId],
+      );
+      for (const i of items) move(i.product_id, i.qty);
+    }
+  }
+  return { edited, stockDelta };
 }

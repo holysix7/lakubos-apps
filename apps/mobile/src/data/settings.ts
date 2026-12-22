@@ -10,7 +10,9 @@ type Key =
   | "entitlement"
   | "entitlementHoldUntil"
   | "voice"
-  | "lastSyncAt";
+  | "lastSyncAt"
+  /** Versi katalog terakhir dari server. Kosong = minta katalog lengkap di sync berikutnya. */
+  | "catalogVersion";
 
 export async function getSetting(ctx: Ctx, key: Key): Promise<string | null> {
   return (

@@ -1,7 +1,8 @@
 import { ApiError } from "@lakubos/api-client";
 import { type Ctx, UserError } from "../data/context";
 import { pushOutbox } from "../data/outbox";
-import { saveServerEntitlement, setSetting } from "../data/settings";
+import { applyCatalog } from "../data/products";
+import { getSetting, saveServerEntitlement, setSetting } from "../data/settings";
 import { applySnapshot } from "../data/users";
 import { api, rethrow, webUrl } from "./api";
 import { deviceToken } from "./device-token";
@@ -22,10 +23,11 @@ async function run(ctx: Ctx): Promise<void> {
   const client = api(token);
   try {
     await pushOutbox(ctx, client.sync);
-    const snapshot = await client.store();
+    const { catalog, ...snapshot } = await client.store(await getSetting(ctx, "catalogVersion"));
     // HP bisa login ulang selagi sync lama masih jalan. Jawaban untuk token lama diabaikan.
     if ((await deviceToken.get()) !== token) return;
     await applySnapshot(ctx, snapshot);
+    if (catalog) await applyCatalog(ctx, catalog);
     await saveServerEntitlement(ctx, snapshot.entitlement);
     await setSetting(ctx, "lastSyncAt", ctx.now().toISOString());
   } catch (error) {

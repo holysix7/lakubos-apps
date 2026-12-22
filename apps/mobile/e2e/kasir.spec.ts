@@ -30,6 +30,7 @@ async function fakeServer(page: Page) {
       { ...SITI, pin: "111111", pinVersion: 1, active: true, mustChangePin: true },
     ],
     synced: [] as Array<string>,
+    catalog: null as null | { version: string; items: Array<Record<string, unknown>> },
   };
   const snapshot = () => ({
     store: { id: STORE_ID, name: "Toko Berkah", code: "BERKAH2718" },
@@ -52,7 +53,11 @@ async function fakeServer(page: Page) {
       return reply(200, { token: "token", staffId, mustChangePin, snapshot: snapshot() });
     }
     if (server.deviceRemoved) return reply(401, { error: "HP ini belum terhubung" });
-    if (path === "/api/store") return reply(200, snapshot());
+    if (path === "/api/store") return reply(200, { ...snapshot(), catalog: server.catalog });
+    if (path === "/api/logout") {
+      server.deviceRemoved = true;
+      return reply(200, { ok: true });
+    }
     if (path === "/api/sync") {
       server.synced.push(...body.events.map((event: { type: string }) => event.type));
       const results = body.events.map((event: { id: string }) => ({ id: event.id, status: "ACCEPTED" }));
@@ -206,4 +211,54 @@ test("akun yang dinonaktifkan owner langsung keluar setelah sync", async ({ page
   await button(page, "Buka shift").click();
   await expect(text(page, "Siapa yang jaga?")).toBeVisible();
   await expect(button(page, /^Siti/)).toHaveCount(0);
+});
+
+test("produk dari web muncul di HP, dan harga di bawah modal minta konfirmasi", async ({ page }) => {
+  const server = await fakeServer(page);
+  const id = "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a04";
+  const product = { id, sku: null, name: "Teh Botol", price: 5000, cost: 3000, active: true, stock: 30 };
+  server.catalog = { version: "v1", items: [product] };
+  await page.goto("/");
+  await fillLogin(page, "owner", "123456");
+  await openTab(page, "Produk");
+  await expect(button(page, /^Teh Botol/)).toBeVisible();
+
+  let question = "";
+  page.on("dialog", (dialog) => {
+    question = dialog.message();
+    void dialog.accept();
+  });
+  await addProduct(page, { name: "Obral", cost: "2000", price: "1000", stock: "3" });
+  expect(question).toContain("Harga jual di bawah modal");
+  await expect.poll(() => server.synced).toEqual(["PRODUCT_SAVED", "STOCK_MOVED"]);
+});
+
+test("keluar dari warung mengosongkan HP, tapi tidak saat ada data yang belum aman", async ({ page }) => {
+  const server = await loginOwner(page);
+  const dialogs: Array<string> = [];
+  page.on("dialog", (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.accept();
+  });
+  await input(page, "Modal kas awal (Rp)").fill("50000");
+  await button(page, "Buka shift").click();
+  await openTab(page, "Lainnya");
+  await button(page, "Keluar dari warung").click();
+  await expect.poll(() => dialogs.at(-1)).toContain("Tutup shift dulu");
+
+  await button(page, /^Tutup shift/).click();
+  await input(page, "Uang di laci (Rp)").fill("50000");
+  await button(page, "Tutup shift").click();
+  await expect.poll(() => server.synced).toContain("SHIFT_CLOSED");
+  server.online = false;
+  await button(page, "Keluar dari warung").click();
+  await expect.poll(() => dialogs.at(-1)).toContain("Tidak bisa terhubung");
+
+  server.online = true;
+  await button(page, "Keluar dari warung").click();
+  await expect(text(page, /Masuk ke warung kamu/)).toBeVisible();
+  await expect(input(page, "Kode warung")).toHaveValue("");
+  await page.reload();
+  await fillLogin(page, "owner", "123456");
+  await expect(text(page, "Halo, Fikri")).toBeVisible();
 });

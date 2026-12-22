@@ -69,7 +69,7 @@ Kamera, suara, printer, dan pembelian Pro tetap harus dites di HP.
 | Laporan dan laba di HP               |   -   |   -   |  Ya   |
 | Kelola pengguna (di web), beli Pro   |   -   |   -   |  Ya   |
 
-Daftar ini diatur di `packages/core/src/roles.ts`. Dashboard web cuma untuk owner.
+Daftar ini diatur di `packages/core/src/roles.ts`. Dashboard web cuma untuk owner. Produk dan stok bisa diubah di web maupun di HP.
 
 ### Login di web dan di HP
 
@@ -183,7 +183,7 @@ flowchart LR
 
 - **SQLite di HP adalah sumber utama untuk kasir.** Semua layar kasir membaca dan menulis ke sana, bukan ke server.
 - **Postgres adalah salinan di server** untuk dashboard owner. Browser tidak lewat `/api`, tapi langsung lewat `loader` dan `action`.
-- Data usaha mengalir satu arah, dari HP ke server. Yang turun ke HP cuma nama warung, daftar pengguna, dan status paket.
+- Transaksi dan shift mengalir dari HP ke server. Produk dan stok mengalir dua arah. Nama warung, daftar pengguna, dan status paket turun dari server ke HP.
 
 ### Dari tombol Bayar sampai dashboard owner
 
@@ -214,8 +214,8 @@ sequenceDiagram
     end
     API-->>App: Hasil per event
     App->>DB: Tandai SENT atau REJECTED
-    App->>API: GET /api/store
-    API-->>App: Pengguna dan paket terbaru
+    App->>API: GET /api/store + versi katalog di HP
+    API-->>App: Pengguna, paket, dan produk kalau ada yang berubah
     O->>API: Minta data terbaru tiap 10 detik
     API-->>O: Omzet dan transaksi baru
 ```
@@ -248,19 +248,25 @@ Sync berjalan sendiri setelah HP masuk ke warung, yaitu:
 
 Bentuk tiap event ada di `packages/schema/src/index.ts`.
 
+**Produk dan stok yang turun ke HP:**
+
+- Server mengirim katalog lengkap cuma kalau isinya berubah sejak sync terakhir.
+- Stok di HP = stok di server + perubahan di HP yang belum terkirim. Jadi penjualan offline tidak hilang.
+- Produk yang diubah di HP tapi belum terkirim tidak ditimpa. Kalau produk yang sama diubah di web dan HP, yang terakhir sampai ke server yang berlaku.
+
 **Yang tidak dikirim ke server:** rincian kas masuk/keluar, dan pengaturan HP. Data ini hilang kalau HP hilang.
 
 ### Kalau ada yang tidak beres
 
-| Kejadian                                   | Yang terjadi                                                                      |
-| ------------------------------------------ | --------------------------------------------------------------------------------- |
-| Internet mati                              | Kasir tetap jualan. Event menunggu di outbox dan dikirim berurutan saat online    |
-| Tombol bayar tertekan dua kali             | ID transaksi sudah dibuat sejak keranjang dimulai, jadi tetap satu transaksi      |
-| Terkirim, tapi jawaban server tidak sampai | HP mengirim ulang, server mengenali ID event dan menjawab `DUPLICATE`             |
-| Satu event datanya salah                   | Cuma event itu yang ditolak, yang lain tetap masuk. Alasannya tampil di menu Sync |
-| Server atau Postgres mati                  | Event tetap `PENDING` dan dicoba lagi                                             |
-| HP dikeluarkan dari web                    | HP harus login lagi ke warung yang sama. Data dan antrean tetap ada               |
-| HP hilang atau rusak                       | Yang sudah ter-sync aman di server, tapi **belum bisa** ditarik ke HP baru        |
+| Kejadian                                   | Yang terjadi                                                                                           |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Internet mati                              | Kasir tetap jualan. Event menunggu di outbox dan dikirim berurutan saat online                         |
+| Tombol bayar tertekan dua kali             | ID transaksi sudah dibuat sejak keranjang dimulai, jadi tetap satu transaksi                           |
+| Terkirim, tapi jawaban server tidak sampai | HP mengirim ulang, server mengenali ID event dan menjawab `DUPLICATE`                                  |
+| Satu event datanya salah                   | Cuma event itu yang ditolak, yang lain tetap masuk. Alasannya tampil di menu Sync                      |
+| Server atau Postgres mati                  | Event tetap `PENDING` dan dicoba lagi                                                                  |
+| HP dikeluarkan dari web                    | HP harus login lagi ke warung yang sama. Data dan antrean tetap ada                                    |
+| HP hilang atau rusak                       | Produk dan stok turun ke HP baru setelah login. Riwayat transaksi yang sudah ter-sync tetap ada di web |
 
 Event `REJECTED` tidak dikirim ulang otomatis. Artinya data di HP dan server berbeda, jadi penyebabnya perlu dicek.
 
@@ -289,7 +295,9 @@ sequenceDiagram
 ```
 
 - Server cuma menyimpan hash token. Dari token itu server tahu data yang masuk milik toko mana, jadi HP tidak bisa memilih toko sendiri.
-- HP yang sudah berisi data satu warung tidak bisa login ke warung lain, supaya datanya tidak tercampur.
+- HP yang sudah berisi data satu warung harus keluar dulu sebelum login ke warung lain, supaya datanya tidak tercampur.
+- Setelah login, produk dan stok langsung diunduh.
+- **Keluar dari warung** (di menu Lainnya atau layar pilih nama) mengirim sisa data, melepas HP dari server, lalu mengosongkan HP. Ditolak kalau shift masih buka atau ada data yang belum terkirim.
 - Transaksi di HP lama yang belum terkirim tidak ikut pindah.
 
 ### Langganan Pro
@@ -392,8 +400,8 @@ Isi paket Free dan Pro diatur di `packages/core/src/plans.ts`.
 ## Belum ada
 
 - **Printer thermal**: sekarang struk dibagikan sebagai teks. Encoder ESC/POS sudah ada di `packages/core/src/receipt.ts`, tinggal bikin driver di `apps/mobile/src/services/printer.ts`.
-- **Lebih dari satu HP per toko**: sync masih satu arah, dari HP ke web. Produk dan stok belum turun ke HP lain.
-- **Pulihkan data ke HP baru** dari server. HP baru bisa login, tapi produknya belum ikut turun.
+- **Lebih dari satu HP per toko**: satu warung baru bisa memakai satu HP kasir.
+- **Riwayat transaksi dan shift di HP baru**: cuma produk dan stok yang turun dari server.
 - **Tombol Lupa PIN di HP**: sekarang kasir minta langsung ke owner, lalu owner mereset PIN di web.
 - QRIS, retur, pajak, dan supplier.
 - Kas masuk/keluar belum tampil satu per satu di web. Hasil akhirnya sudah masuk di selisih shift.

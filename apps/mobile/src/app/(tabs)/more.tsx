@@ -6,6 +6,7 @@ import { Card } from "../../components/atoms/card";
 import { Text } from "../../components/atoms/text";
 import { Toggle } from "../../components/atoms/toggle";
 import { ListRow } from "../../components/molecules/list-row";
+import { LeaveStoreButton } from "../../components/organisms/leave-store-button";
 import { ScreenTemplate } from "../../components/templates/screen-template";
 import { getSetting, setSetting } from "../../data/settings";
 import { currentShift } from "../../data/shifts";
@@ -67,7 +68,8 @@ export default function More() {
           right={<Toggle label="Suara Laku, Bos!" value={voice ?? true} onChange={setVoice.run} />}
         />
       </Card>
-      <Button title="Ganti pengguna" kind="quiet" icon="logout" onPress={signOut} />
+      <Button title="Ganti pengguna" kind="quiet" icon="users" onPress={signOut} />
+      <LeaveStoreButton />
     </ScreenTemplate>
   );
 }

@@ -1,4 +1,5 @@
 import { formatRupiah } from "@lakubos/core";
+import { Link } from "react-router";
 import type { ProductRow } from "~/lib/reports.server";
 import { type Column, DataTable } from "./data-table";
 
@@ -6,12 +7,15 @@ const COLUMNS: Array<Column<ProductRow>> = [
   {
     accessorKey: "name",
     header: "Produk",
-    cell: ({ row }) =>
-      row.original.active ? (
-        row.original.name
-      ) : (
-        <span className="text-muted">{row.original.name} (nonaktif)</span>
-      ),
+    cell: ({ row: { original: product } }) => (
+      <Link
+        to={`/products/${product.id}`}
+        className={`underline underline-offset-4 ${product.active ? "" : "text-muted"}`}
+      >
+        {product.name}
+        {!product.active && " (nonaktif)"}
+      </Link>
+    ),
   },
   { accessorKey: "sku", header: "SKU" },
   { accessorKey: "cost", header: "Modal", cell: ({ row }) => formatRupiah(row.original.cost) },
@@ -34,7 +38,7 @@ export function ProductsTable({ products }: { products: Array<ProductRow> }) {
       columns={COLUMNS}
       data={products}
       numeric={NUMERIC}
-      empty="Produk muncul di sini setelah HP kasir sync."
+      empty="Belum ada produk. Tambah dari sini atau dari HP kasir."
     />
   );
 }

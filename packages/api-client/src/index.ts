@@ -3,11 +3,13 @@ import {
   changePinResponse,
   type LoginRequest,
   type LoginResponse,
+  type LogoutResponse,
   loginResponse,
-  type StoreSnapshot,
+  logoutResponse,
+  type StoreResponse,
   type SyncEvent,
   type SyncResponse,
-  storeSnapshot,
+  storeResponse,
   syncResponse,
   type VerifyPinResponse,
   verifyPinResponse,
@@ -71,7 +73,9 @@ export function createApiClient({
   return {
     /** Token lama ikut dikirim kalau ada, supaya HP yang sama tidak dianggap HP baru. */
     login: (input: LoginRequest): Promise<LoginResponse> => request("/api/login", loginResponse, input),
-    store: (): Promise<StoreSnapshot> => request("/api/store", storeSnapshot),
+    logout: (): Promise<LogoutResponse> => request("/api/logout", logoutResponse, {}),
+    store: (catalogVersion: string | null): Promise<StoreResponse> =>
+      request(`/api/store?catalog=${encodeURIComponent(catalogVersion ?? "")}`, storeResponse),
     verifyPin: (staffId: string, pin: string): Promise<VerifyPinResponse> =>
       request("/api/pin/verify", verifyPinResponse, { staffId, pin }),
     changePin: (staffId: string, currentPin: string, newPin: string): Promise<ChangePinResponse> =>

@@ -1,5 +1,6 @@
 import { SYNC_BATCH_SIZE, type SyncEvent, type SyncEventInput, type SyncResponse } from "@lakubos/schema";
 import type { Ctx, Db } from "./context";
+import { putSetting } from "./settings";
 
 /** Dipanggil di transaksi yang sama dengan perubahan datanya, jadi tidak ada data yang lupa dikirim. */
 export async function enqueue(ctx: Ctx, db: Db, event: SyncEventInput): Promise<void> {
@@ -34,6 +35,8 @@ export async function pushOutbox(
           r.id,
         ]);
       }
+      // Yang ditolak server cuma ada di HP. Ambil ulang katalog supaya produk dan stoknya sama lagi.
+      if (results.some((r) => r.status === "REJECTED")) await putSetting(db, "catalogVersion", "");
     });
   }
 }

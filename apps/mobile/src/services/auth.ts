@@ -3,9 +3,11 @@ import type { ApiErrorCode } from "@lakubos/schema";
 import Constants from "expo-constants";
 import { type Ctx, UserError } from "../data/context";
 import { getSetting, saveServerEntitlement, setSetting } from "../data/settings";
+import { requireNothingUnsent, wipeStore } from "../data/store";
 import { applySnapshot, findUser, hasLocalPin, savePin, type User, verifyPin } from "../data/users";
 import { api, pairedApi, rethrow } from "./api";
 import { deviceToken } from "./device-token";
+import { syncNow } from "./sync";
 
 const NEEDS_INTERNET = "Butuh internet untuk ini. Cek koneksi, lalu coba lagi.";
 const DEVICE_EXISTS: ApiErrorCode = "DEVICE_EXISTS";
@@ -72,4 +74,23 @@ export async function changePin(ctx: Ctx, userId: string, currentPin: string, ne
   } catch (error) {
     rethrow(error, NEEDS_INTERNET);
   }
+}
+
+/** Keluar dari warung: kirim sisa data, lepas HP dari server, lalu kosongkan HP. */
+export async function leaveStore(ctx: Ctx): Promise<void> {
+  try {
+    await syncNow(ctx);
+    await requireNothingUnsent(ctx.db);
+    await (await pairedApi()).logout();
+  } catch (error) {
+    rethrow(error, NEEDS_INTERNET);
+  }
+  await deviceToken.clear();
+  await wipeStore(ctx, { discardUnsent: false });
+}
+
+/** Untuk HP yang sudah dikeluarkan. Tidak ada lagi jalan mengirim datanya tanpa login ulang ke warung itu. */
+export async function forgetStore(ctx: Ctx): Promise<void> {
+  await deviceToken.clear();
+  await wipeStore(ctx, { discardUnsent: true });
 }

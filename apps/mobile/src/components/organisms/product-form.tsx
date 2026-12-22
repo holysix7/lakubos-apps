@@ -1,11 +1,11 @@
 import { parseRupiah } from "@lakubos/core";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Alert } from "react-native";
 import { z } from "zod";
 import { type Product, saveProduct } from "../../data/products";
 import { useAppForm } from "../../hooks/use-app-form";
 import { useAppMutation } from "../../hooks/use-app-mutation";
+import { confirm } from "../../lib/dialog";
 import { useApp } from "../../providers/app-provider";
 import { Button } from "../atoms/button";
 import { Choices } from "../molecules/choices";
@@ -57,10 +57,7 @@ export function ProductForm({ product }: { product: Product | null }) {
     validators: { onSubmit: schema },
     onSubmit: ({ value }) => {
       if (value.cost <= value.price) return save.run(value);
-      Alert.alert("Harga jual di bawah modal", "Tetap simpan?", [
-        { text: "Cek lagi", style: "cancel" },
-        { text: "Simpan", onPress: () => save.run(value) },
-      ]);
+      confirm("Harga jual di bawah modal", "Tetap simpan?", "Simpan", () => save.run(value));
     },
   });
 

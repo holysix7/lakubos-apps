@@ -5,6 +5,7 @@ import { Button } from "../components/atoms/button";
 import { Card } from "../components/atoms/card";
 import { ListRow } from "../components/molecules/list-row";
 import { PinPad } from "../components/molecules/pin-pad";
+import { LeaveStoreButton } from "../components/organisms/leave-store-button";
 import { WelcomeTemplate } from "../components/templates/screen-template";
 import { listUsers, type User } from "../data/users";
 import { useAppMutation } from "../hooks/use-app-mutation";
@@ -37,6 +38,7 @@ export default function Login() {
   return (
     <WelcomeTemplate
       title={storeName ?? ""}
+      footer={chosen ? undefined : <LeaveStoreButton />}
       subtitle={chosen ? `Masukkan PIN ${chosen.name}` : "Siapa yang jaga?"}
     >
       {chosen ? (

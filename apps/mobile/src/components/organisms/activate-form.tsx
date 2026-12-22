@@ -14,6 +14,7 @@ import { Button } from "../atoms/button";
 import { Card } from "../atoms/card";
 import { Text } from "../atoms/text";
 import { WelcomeTemplate } from "../templates/screen-template";
+import { LeaveStoreButton } from "./leave-store-button";
 
 const schema = z.object({ storeCode, username, pin });
 
@@ -66,6 +67,7 @@ export function ActivateForm() {
               />
             )
           )}
+          {!conflict && <LeaveStoreButton />}
         </>
       }
     >

@@ -97,7 +97,8 @@ export function AppProvider({ children, onReady }: { children: ReactNode; onRead
     syncNow(ctx)
       .catch(() => undefined)
       .then(() => load(ctx))
-      .finally(() => queryClient.invalidateQueries({ queryKey: ["sync"] }));
+      // Produk, stok, dan status sync di layar ikut segar.
+      .finally(() => queryClient.invalidateQueries());
   }, [ctx, load]);
 
   useEffect(() => {

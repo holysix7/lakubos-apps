@@ -12,6 +12,8 @@ const protectedRoutes = layout("routes/protected/layout.tsx", [
   route("sales", "routes/protected/sales.tsx"),
   route("sales.csv", "routes/protected/sales-csv.ts"),
   route("products", "routes/protected/products.tsx"),
+  // "new" = produk baru.
+  route("products/:id", "routes/protected/product.tsx"),
   route("staff", "routes/protected/staff.tsx"),
   route("devices", "routes/protected/devices.tsx"),
   ...prefix("live", [
@@ -24,6 +26,7 @@ const protectedRoutes = layout("routes/protected/layout.tsx", [
 const apiRoutes = [
   ...prefix("api", [
     route("login", "routes/api/login.ts"),
+    route("logout", "routes/api/logout.ts"),
     route("store", "routes/api/store.ts"),
     route("pin/verify", "routes/api/pin-verify.ts"),
     route("pin/change", "routes/api/pin-change.ts"),

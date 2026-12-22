@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Ctx } from "../src/data/context";
 import { migrate } from "../src/data/migrations";
 import { outboxStatus, pushOutbox } from "../src/data/outbox";
-import { countStock, getProduct, listProducts, saveProduct } from "../src/data/products";
+import { applyCatalog, countStock, getProduct, listProducts, saveProduct } from "../src/data/products";
 import { createSale, dailyReport, getSale, voidSale } from "../src/data/sales";
-import { getPlan, savePurchasedEntitlement, saveServerEntitlement } from "../src/data/settings";
+import { getPlan, getSetting, savePurchasedEntitlement, saveServerEntitlement } from "../src/data/settings";
 import { closeShift, moveCash, openShift } from "../src/data/shifts";
+import { wipeStore } from "../src/data/store";
 import {
   applySnapshot,
   findUser,
@@ -215,6 +216,89 @@ describe("sync", () => {
     ]);
     expect(await outboxStatus(ctx)).toMatchObject({ pending: 0, rejected: 0 });
   });
+
+  const accept = (events: Array<SyncEvent>) =>
+    Promise.resolve({ results: events.map((e) => ({ id: e.id, status: "ACCEPTED" as const })) });
+  const item = (over = {}) => ({
+    id: ctx.uuid(),
+    sku: null as string | null,
+    name: "Teh",
+    price: 4000,
+    cost: 2000,
+    active: true,
+    stock: 7,
+    ...over,
+  });
+
+  it("produk dari server masuk ke HP dan bisa dijual", async () => {
+    const teh = item({ sku: "111" });
+    await applyCatalog(ctx, { version: "v1", items: [teh] });
+    expect(await getProduct(ctx, teh.id)).toMatchObject({ name: "Teh", stock: 7, active: 1, sku: "111" });
+    expect(await getSetting(ctx, "catalogVersion")).toBe("v1");
+    await openShift(ctx, cashier.id, 0);
+    await sell(1, ctx.uuid(), { lines: [{ productId: teh.id, qty: 2 }], shownTotal: 8000 });
+    expect((await getProduct(ctx, teh.id))?.stock).toBe(5);
+  });
+  it("katalog server tidak menghapus penjualan dan perubahan yang belum terkirim", async () => {
+    await pushOutbox(ctx, accept);
+    await openShift(ctx, cashier.id, 0);
+    await sell(3);
+    const voided = await sell(2);
+    await voidSale(ctx, voided, owner.id, "Salah");
+    // Server belum tahu penjualan tadi, dan owner menambah 5 dari web.
+    const server = item({ id: kopi, sku: "899", name: "Kopi Baru", price: 6000, cost: 3000, stock: 15 });
+    await applyCatalog(ctx, { version: "v1", items: [server] });
+    expect(await getProduct(ctx, kopi)).toMatchObject({ name: "Kopi Baru", price: 6000, stock: 12 });
+
+    await saveProduct(ctx, owner.id, { ...server, id: kopi, sku: "899", name: "Kopi HP" });
+    await applyCatalog(ctx, { version: "v2", items: [server] });
+    expect((await getProduct(ctx, kopi))?.name).toBe("Kopi HP");
+  });
+  it("SKU yang bertukar atau dobel tidak membuat sync macet", async () => {
+    await pushOutbox(ctx, accept);
+    const a = item({ sku: "A" });
+    const b = item({ sku: "B" });
+    await applyCatalog(ctx, { version: "v1", items: [a, b] });
+    await applyCatalog(ctx, {
+      version: "v2",
+      items: [
+        { ...a, sku: "B" },
+        { ...b, sku: "A" },
+      ],
+    });
+    expect((await getProduct(ctx, a.id))?.sku).toBe("B");
+    await applyCatalog(ctx, { version: "v3", items: [{ ...a, sku: "899" }, b] });
+    expect((await getProduct(ctx, a.id))?.sku).toBeNull();
+    expect((await getProduct(ctx, kopi))?.sku).toBe("899");
+  });
+  it("kalau ada yang ditolak server, katalog diminta ulang", async () => {
+    await applyCatalog(ctx, { version: "v1", items: [] });
+    await pushOutbox(ctx, async (events) => ({
+      results: events.map((e) => ({ id: e.id, status: "REJECTED", reason: "x" })),
+    }));
+    expect(await getSetting(ctx, "catalogVersion")).toBe("");
+  });
+});
+
+it("keluar dari warung ditolak selama ada data yang cuma ada di HP, lalu HP benar-benar kosong", async () => {
+  const leave = (discardUnsent = false) => wipeStore(ctx, { discardUnsent });
+  await openShift(ctx, cashier.id, 0);
+  await voidSale(ctx, await sell(1), owner.id, "Salah");
+  await sell(1);
+  await moveCash(ctx, cashier.id, "IN", 1000, "Receh");
+  await expect(leave()).rejects.toThrow("Tutup shift dulu");
+  await closeShift(ctx, cashier.id, 6000, "");
+  await expect(leave()).rejects.toThrow("belum terkirim");
+  expect(await listProducts(ctx)).toHaveLength(1);
+
+  await pushOutbox(ctx, async (events) => ({
+    results: events.map((e) => ({ id: e.id, status: "ACCEPTED" })),
+  }));
+  await leave();
+  expect(await listProducts(ctx, "", true)).toHaveLength(0);
+  expect(await listUsers(ctx)).toHaveLength(0);
+  expect(await getSetting(ctx, "remoteStoreId")).toBeNull();
+  await leave(true);
 });
 
 it("migrasi aman dijalankan ulang", async () => {

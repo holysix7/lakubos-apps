@@ -34,22 +34,24 @@ let configuredFor: string | undefined;
 let packages: Array<PurchasesPackage> = [];
 
 /** ID toko dipakai sebagai pembeli, jadi langganan nempel ke toko. */
-function configure(storeId: string) {
+async function configure(storeId: string) {
   if (!apiKey) throw new Error("API key RevenueCat belum diisi");
   if (configuredFor === storeId) return;
-  Purchases.configure({ apiKey, appUserID: storeId });
+  // configure cuma boleh sekali. HP yang pindah warung berganti pembeli lewat logIn.
+  if (configuredFor) await Purchases.logIn(storeId);
+  else Purchases.configure({ apiKey, appUserID: storeId });
   configuredFor = storeId;
 }
 
 export const billing: BillingService = {
   available: Boolean(apiKey),
   async offers(storeId) {
-    configure(storeId);
+    await configure(storeId);
     packages = (await Purchases.getOfferings()).current?.availablePackages ?? [];
     return packages.map((p) => ({ id: p.identifier, title: p.product.title, price: p.product.priceString }));
   },
   async buy(storeId, offerId) {
-    configure(storeId);
+    await configure(storeId);
     const chosen = packages.find((p) => p.identifier === offerId);
     if (!chosen) throw new Error("Paket tidak ditemukan");
     try {
@@ -60,7 +62,7 @@ export const billing: BillingService = {
     }
   },
   async restore(storeId) {
-    configure(storeId);
+    await configure(storeId);
     return toEntitlement(await Purchases.restorePurchases());
   },
 };

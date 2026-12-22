@@ -5,8 +5,9 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loginOwner, registerOwner, type Store } from "~/lib/auth.server";
 import type { Db } from "~/lib/db.server";
+import { changeStock, getCatalog, getProduct, saveProduct } from "~/lib/products.server";
 import { dailySummary, listProducts, listSales, parseDay, salesCsv } from "~/lib/reports.server";
-import { devices, stores, webhookEvents } from "~/lib/schema.server";
+import { devices, products, stores, webhookEvents } from "~/lib/schema.server";
 import {
   addStaff,
   changeStaffPin,
@@ -161,6 +162,45 @@ describe("akun kasir", () => {
     const owner = (await listStaff(db, store.id)).find((s) => s.role === "OWNER")!;
     await expect(resetStaffPin(db, store.id, owner.id)).rejects.toThrow("tidak ditemukan");
     await expect(setStaffActive(db, store.id, owner.id, false)).rejects.toThrow("tidak ditemukan");
+  });
+});
+
+describe("produk dari web", () => {
+  const teh = { name: "Teh", sku: "111", price: 4000, cost: 2000, active: true };
+
+  it("tambah, ubah, dan stok digabung dengan penjualan dari HP", async () => {
+    const id = await saveProduct(db, store.id, null, teh, 10);
+    const first = (await getCatalog(db, store.id, null))!;
+    expect(first.items).toMatchObject([{ id, name: "Teh", stock: 10 }]);
+    expect(await getCatalog(db, store.id, first.version)).toBeNull();
+
+    await saveProduct(db, store.id, id, { ...teh, price: 4500 }, 99);
+    await changeStock(db, store.id, id, 5, "");
+    await changeStock(db, store.id, id, -1, "Pecah");
+    const items = [{ id: randomUUID(), productId: id, name: "Teh", price: 4000, cost: 2000, qty: 3 }];
+    await applyEvents(db, device, [sale({ items, discount: 0, total: 12000, paid: 12000 })]);
+    expect((await getCatalog(db, store.id, first.version))?.items).toMatchObject([
+      { price: 4500, stock: 11 },
+    ]);
+  });
+  it("tolak SKU dobel, produk warung lain, dan lewat batas Free", async () => {
+    const id = await saveProduct(db, store.id, null, teh);
+    await expect(saveProduct(db, store.id, null, teh)).rejects.toThrow("sudah dipakai Teh");
+    await expect(saveProduct(db, randomUUID(), id, teh)).rejects.toThrow("tidak ditemukan");
+    await expect(changeStock(db, randomUUID(), id, 1, "")).rejects.toThrow("tidak ditemukan");
+    expect(await getProduct(db, randomUUID(), id)).toBeNull();
+
+    const more = Array.from({ length: 99 }, (_, i) => ({
+      ...teh,
+      storeId: store.id,
+      id: randomUUID(),
+      sku: null,
+      name: `P${i}`,
+    }));
+    await db.insert(products).values(more);
+    await expect(saveProduct(db, store.id, null, { ...teh, sku: null })).rejects.toThrow("Paket Free");
+    await saveProduct(db, store.id, id, { ...teh, active: false });
+    await saveProduct(db, store.id, null, { ...teh, sku: null });
   });
 });
 

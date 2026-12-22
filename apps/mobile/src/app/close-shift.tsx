@@ -1,7 +1,6 @@
 import { formatRupiah } from "@lakubos/core";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Alert } from "react-native";
 import { Button } from "../components/atoms/button";
 import { Text } from "../components/atoms/text";
 import { Field } from "../components/molecules/field";
@@ -9,6 +8,7 @@ import { MoneyField } from "../components/molecules/money-field";
 import { ScreenTemplate } from "../components/templates/screen-template";
 import { closeShift } from "../data/shifts";
 import { useAppMutation } from "../hooks/use-app-mutation";
+import { notify } from "../lib/dialog";
 import { useApp } from "../providers/app-provider";
 
 export default function CloseShift() {
@@ -20,7 +20,7 @@ export default function CloseShift() {
     onSuccess: ({ expected, difference }) => {
       clearCart();
       router.back();
-      Alert.alert(
+      notify(
         "Shift ditutup",
         difference === 0
           ? `Pas, Bos! Kas ${formatRupiah(counted)}.`
