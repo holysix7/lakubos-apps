@@ -3,7 +3,8 @@ import { getDb } from "~/lib/db.server";
 import { getEntitlement } from "~/lib/subscription.server";
 import type { Route } from "./+types/entitlement";
 
-export function loader({ request }: Route.LoaderArgs) {
+export async function loader({ request }: Route.LoaderArgs) {
   const db = getDb();
-  return Response.json(getEntitlement(db, requireDevice(db, request).storeId));
+  const device = await requireDevice(db, request);
+  return Response.json(await getEntitlement(db, device.storeId));
 }

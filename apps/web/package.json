@@ -8,7 +8,10 @@
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node db/migrate.mjs",
+    "db:seed": "tsx db/seed.ts"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
@@ -20,23 +23,29 @@
     "@react-router/serve": "^8.5.5",
     "@tanstack/react-query": "catalog:",
     "@tanstack/react-table": "^9.3.1",
+    "drizzle-orm": "^0.45.4",
     "isbot": "^5.1.36",
+    "pg": "^8.23.1",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-router": "^8.5.5",
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@lakubos/api-client": "workspace:*",
+    "@playwright/test": "^1.66.1",
     "@react-router/dev": "^8.5.5",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
     "@types/react": "catalog:",
     "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
     "tailwindcss": "catalog:",
+    "tsx": "^4.23.16",
     "typescript": "catalog:",
     "vite": "^8.0.3",
-    "vitest": "catalog:",
-    "@playwright/test": "^1.66.1",
-    "@lakubos/api-client": "workspace:*"
+    "vitest": "catalog:"
   }
 }

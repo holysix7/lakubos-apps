@@ -164,7 +164,7 @@ describe("sync", () => {
         throw new Error("offline");
       }),
     ).rejects.toThrow("offline");
-    const sent: SyncEvent[] = [];
+    const sent: Array<SyncEvent> = [];
     await pushOutbox(ctx, async (events) => {
       sent.push(...events.map((e) => syncEvent.parse(e)));
       return { results: events.map((e) => ({ id: e.id, status: "ACCEPTED" })) };

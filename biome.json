@@ -5,6 +5,7 @@
       "**",
       "!**/*.generated.json",
       "!**/uniwind-types.d.ts",
+      "!apps/web/db/migrations",
       "!**/build",
       "!**/dist-web",
       "!**/.react-router",
@@ -45,7 +46,13 @@
         "useExhaustiveDependencies": "error"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "off",
+        "useConsistentArrayType": {
+          "level": "error",
+          "options": {
+            "syntax": "generic"
+          }
+        }
       }
     }
   }

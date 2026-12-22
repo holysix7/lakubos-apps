@@ -6,7 +6,7 @@ export function Choices<T extends string>({
   value,
   onChange,
 }: {
-  options: readonly { value: T; label: string }[];
+  options: ReadonlyArray<{ value: T; label: string }>;
   value: T;
   onChange: (value: T) => void;
 }) {

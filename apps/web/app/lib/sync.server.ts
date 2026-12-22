@@ -1,123 +1,143 @@
 import { calculateChange, calculateTotals } from "@lakubos/core";
 import { type SyncEvent, type SyncResponse, syncEvent } from "@lakubos/schema";
-import { type Db, tx } from "./db.server";
+import { and, eq, isNull } from "drizzle-orm";
+import { type Db, isBadDataError } from "./db.server";
+import { products, saleItems, sales, shifts, stockMovements, syncEvents } from "./schema.server";
 
-/** Data yang memang salah. Error lain (misalnya DB penuh) dibiarkan jadi 500 supaya HP coba lagi. */
+/** Data yang memang salah. Error lain (misalnya DB mati) dibiarkan jadi 500 supaya HP coba lagi. */
 class Rejected extends Error {}
 
-export function applyEvents(
+export async function applyEvents(
   db: Db,
   device: { id: string; storeId: string },
-  events: { id: string }[],
-): SyncResponse {
+  events: Array<{ id: string }>,
+): Promise<SyncResponse> {
   const results: SyncResponse["results"] = [];
-  for (const raw of events) {
-    const parsed = syncEvent.safeParse(raw);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      results.push({
-        id: raw.id,
-        status: "REJECTED",
-        reason: `Data tidak valid: ${issue?.path.join(".")} ${issue?.message}`,
-      });
-      continue;
-    }
-    try {
-      const fresh = tx(db, () => {
-        const inserted = db
-          .prepare("INSERT INTO sync_events VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
-          .run(device.storeId, raw.id, parsed.data.type, device.id, new Date().toISOString());
-        if (inserted.changes === 0) return false;
-        apply(db, device.storeId, parsed.data);
-        return true;
-      });
-      results.push({ id: raw.id, status: fresh ? "ACCEPTED" : "DUPLICATE" });
-    } catch (error) {
-      if (!(error instanceof Rejected)) throw error;
-      results.push({ id: raw.id, status: "REJECTED", reason: error.message });
-    }
-  }
+  // Satu per satu, karena urutannya penting: transaksi harus masuk sebelum void-nya.
+  for (const raw of events) results.push(await applyEvent(db, device, raw));
   return { results };
 }
 
-function apply(db: Db, storeId: string, event: SyncEvent): void {
+async function applyEvent(
+  db: Db,
+  device: { id: string; storeId: string },
+  raw: { id: string },
+): Promise<SyncResponse["results"][number]> {
+  const parsed = syncEvent.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return {
+      id: raw.id,
+      status: "REJECTED",
+      reason: `Data tidak valid: ${issue?.path.join(".")} ${issue?.message}`,
+    };
+  }
+  const event = parsed.data;
+  try {
+    const fresh = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(syncEvents)
+        .values({
+          storeId: device.storeId,
+          id: event.id,
+          type: event.type,
+          deviceId: device.id,
+          receivedAt: new Date().toISOString(),
+        })
+        .onConflictDoNothing()
+        .returning({ id: syncEvents.id });
+      if (inserted.length === 0) return false;
+      await apply(tx, device.storeId, event);
+      return true;
+    });
+    return { id: raw.id, status: fresh ? "ACCEPTED" : "DUPLICATE" };
+  } catch (error) {
+    if (error instanceof Rejected) return { id: raw.id, status: "REJECTED", reason: error.message };
+    // Dicoba lagi pun hasilnya sama, jadi ditolak supaya tidak menahan antrean di HP.
+    if (isBadDataError(error)) {
+      console.error("Event sync ditolak database:", raw.id, error);
+      return { id: raw.id, status: "REJECTED", reason: "Data tidak bisa disimpan" };
+    }
+    throw error;
+  }
+}
+
+async function apply(db: Db, storeId: string, event: SyncEvent): Promise<void> {
   switch (event.type) {
     case "PRODUCT_SAVED": {
-      const p = event.payload;
-      db.prepare(
-        `INSERT INTO products (store_id, id, sku, name, price, cost, active) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (store_id, id) DO UPDATE SET sku = excluded.sku, name = excluded.name,
-           price = excluded.price, cost = excluded.cost, active = excluded.active`,
-      ).run(storeId, p.id, p.sku, p.name, p.price, p.cost, Number(p.active));
+      const { id, ...values } = event.payload;
+      await db
+        .insert(products)
+        .values({ storeId, id, ...values })
+        .onConflictDoUpdate({ target: [products.storeId, products.id], set: values });
       return;
     }
-    case "STOCK_MOVED": {
-      const s = event.payload;
-      moveStock(db, storeId, s.id, s.productId, s.type, s.qty, s.note, s.createdAt);
+    case "STOCK_MOVED":
+      await moveStock(db, [{ storeId, ...event.payload }]);
       return;
-    }
-    case "SHIFT_OPENED": {
-      const s = event.payload;
-      db.prepare(
-        `INSERT INTO shifts (store_id, id, cashier_name, opening_cash, opened_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT DO NOTHING`,
-      ).run(storeId, s.id, s.cashierName, s.openingCash, s.openedAt);
+    case "SHIFT_OPENED":
+      await db
+        .insert(shifts)
+        .values({ storeId, ...event.payload })
+        .onConflictDoNothing();
       return;
-    }
     case "SHIFT_CLOSED": {
-      const s = event.payload;
-      const updated = db
-        .prepare(
-          `UPDATE shifts SET expected_cash = ?, counted_cash = ?, note = ?, closed_at = ?
-           WHERE store_id = ? AND id = ? AND closed_at IS NULL`,
-        )
-        .run(s.expectedCash, s.countedCash, s.note, s.closedAt, storeId, s.shiftId);
-      if (updated.changes === 0) throw new Rejected("Shift tidak ditemukan atau sudah ditutup");
+      const { shiftId, ...values } = event.payload;
+      const updated = await db
+        .update(shifts)
+        .set(values)
+        .where(and(eq(shifts.storeId, storeId), eq(shifts.id, shiftId), isNull(shifts.closedAt)))
+        .returning({ id: shifts.id });
+      if (updated.length === 0) throw new Rejected("Shift tidak ditemukan atau sudah ditutup");
       return;
     }
     case "SALE_CREATED": {
-      const s = event.payload;
-      const totals = checkTotals(s);
-      const inserted = db
-        .prepare(
-          `INSERT INTO sales (store_id, id, number, shift_id, cashier_name, status, subtotal, discount, total, paid, created_at)
-           VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-        )
-        .run(
+      const { items, ...sale } = event.payload;
+      const inserted = await db
+        .insert(sales)
+        .values({ storeId, ...sale, ...checkTotals(event.payload), status: "PAID" })
+        .onConflictDoNothing()
+        .returning({ id: sales.id });
+      if (inserted.length === 0) return;
+      await db.insert(saleItems).values(items.map((i) => ({ storeId, saleId: sale.id, ...i })));
+      await moveStock(
+        db,
+        items.map((i) => ({
           storeId,
-          s.id,
-          s.number,
-          s.shiftId,
-          s.cashierName,
-          totals.subtotal,
-          totals.discount,
-          totals.total,
-          s.paid,
-          s.createdAt,
-        );
-      if (inserted.changes === 0) return;
-      const insertItem = db.prepare("INSERT INTO sale_items VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-      for (const i of s.items) {
-        insertItem.run(storeId, i.id, s.id, i.productId, i.name, i.price, i.cost, i.qty);
-        moveStock(db, storeId, `sale:${i.id}`, i.productId, "SALE", -i.qty, s.number, s.createdAt);
-      }
+          id: `sale:${i.id}`,
+          productId: i.productId,
+          type: "SALE",
+          qty: -i.qty,
+          note: sale.number,
+          createdAt: sale.createdAt,
+        })),
+      );
       return;
     }
     case "SALE_VOIDED": {
       const v = event.payload;
-      const updated = db
-        .prepare(
-          `UPDATE sales SET status = 'VOID', void_reason = ?, voided_by = ?, voided_at = ?
-           WHERE store_id = ? AND id = ? AND status = 'PAID'`,
-        )
-        .run(v.reason, v.approvedBy, v.voidedAt, storeId, v.saleId);
-      if (updated.changes === 0) throw new Rejected("Transaksi tidak ditemukan atau sudah dibatalkan");
-      const items = db
-        .prepare("SELECT id, product_id, qty FROM sale_items WHERE store_id = ? AND sale_id = ?")
-        .all(storeId, v.saleId) as { id: string; product_id: string; qty: number }[];
-      for (const i of items) {
-        moveStock(db, storeId, `void:${i.id}`, i.product_id, "VOID", i.qty, v.reason, v.voidedAt);
-      }
+      const updated = await db
+        .update(sales)
+        .set({ status: "VOID", voidReason: v.reason, voidedBy: v.approvedBy, voidedAt: v.voidedAt })
+        .where(and(eq(sales.storeId, storeId), eq(sales.id, v.saleId), eq(sales.status, "PAID")))
+        .returning({ id: sales.id });
+      if (updated.length === 0) throw new Rejected("Transaksi tidak ditemukan atau sudah dibatalkan");
+      const items = await db
+        .select({ id: saleItems.id, productId: saleItems.productId, qty: saleItems.qty })
+        .from(saleItems)
+        .where(and(eq(saleItems.storeId, storeId), eq(saleItems.saleId, v.saleId)));
+      await moveStock(
+        db,
+        items.map((i) => ({
+          storeId,
+          id: `void:${i.id}`,
+          productId: i.productId,
+          type: "VOID",
+          qty: i.qty,
+          note: v.reason,
+          createdAt: v.voidedAt,
+        })),
+      );
       return;
     }
   }
@@ -134,23 +154,6 @@ function checkTotals(s: Extract<SyncEvent, { type: "SALE_CREATED" }>["payload"])
   }
 }
 
-function moveStock(
-  db: Db,
-  storeId: string,
-  id: string,
-  productId: string,
-  type: string,
-  qty: number,
-  note: string,
-  at: string,
-) {
-  db.prepare("INSERT INTO stock_movements VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING").run(
-    storeId,
-    id,
-    productId,
-    type,
-    qty,
-    note,
-    at,
-  );
+function moveStock(db: Db, movements: Array<typeof stockMovements.$inferInsert>) {
+  return db.insert(stockMovements).values(movements).onConflictDoNothing();
 }

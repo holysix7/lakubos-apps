@@ -11,5 +11,5 @@ export async function action({ request }: Route.ActionArgs) {
   }
   const body = revenueCatWebhook.safeParse(await request.json().catch(() => null));
   if (!body.success) return Response.json({ error: "Payload tidak dikenali" }, { status: 400 });
-  return Response.json({ result: applyRevenueCatEvent(getDb(), body.data.event) });
+  return Response.json({ result: await applyRevenueCatEvent(getDb(), body.data.event) });
 }

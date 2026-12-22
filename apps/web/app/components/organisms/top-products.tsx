@@ -1,7 +1,7 @@
 import { Panel } from "../atoms/panel";
 import { EmptyState } from "../molecules/empty-state";
 
-export function TopProducts({ items }: { items: { id: string; name: string; qty: number }[] }) {
+export function TopProducts({ items }: { items: Array<{ id: string; name: string; qty: number }> }) {
   return (
     <Panel>
       {items.length === 0 ? (

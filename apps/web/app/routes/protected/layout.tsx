@@ -5,11 +5,12 @@ import { getDb } from "~/lib/db.server";
 import { getEntitlement } from "~/lib/subscription.server";
 import type { Route } from "./+types/layout";
 
-export const middleware: Route.MiddlewareFunction[] = [authMiddleware];
+export const middleware: Array<Route.MiddlewareFunction> = [authMiddleware];
 
-export function loader({ context }: Route.LoaderArgs) {
+export async function loader({ context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
-  return { storeName: store.name, plan: getEntitlement(getDb(), store.id).plan };
+  const { plan } = await getEntitlement(getDb(), store.id);
+  return { storeName: store.name, plan };
 }
 
 export default function ProtectedLayout({ loaderData }: Route.ComponentProps) {

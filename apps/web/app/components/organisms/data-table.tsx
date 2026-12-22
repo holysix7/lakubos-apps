@@ -31,10 +31,10 @@ export function DataTable<Row extends { id: string }>({
   numeric = [],
   initialSort = NO_SORT,
 }: {
-  columns: Column<Row>[];
-  data: Row[];
+  columns: Array<Column<Row>>;
+  data: Array<Row>;
   empty: string;
-  numeric?: readonly string[];
+  numeric?: ReadonlyArray<string>;
   initialSort?: SortingState;
 }) {
   const table = useTable({

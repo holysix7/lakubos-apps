@@ -4,7 +4,7 @@ import type { SyncEvent } from "@lakubos/schema";
 import { expect, test } from "@playwright/test";
 
 /** Event yang sama seperti yang dikirim HP kasir: dua produk, dua transaksi, satu dibatalkan. */
-function dayOfSales(): SyncEvent[] {
+function dayOfSales(): Array<SyncEvent> {
   const at = new Date().toISOString();
   const shiftId = randomUUID();
   const kopi = { id: randomUUID(), name: "Kopi Susu", price: 15000, cost: 8000 };

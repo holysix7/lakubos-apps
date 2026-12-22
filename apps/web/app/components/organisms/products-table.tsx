@@ -2,7 +2,7 @@ import { formatRupiah } from "@lakubos/core";
 import type { ProductRow } from "~/lib/reports.server";
 import { type Column, DataTable } from "./data-table";
 
-const COLUMNS: Column<ProductRow>[] = [
+const COLUMNS: Array<Column<ProductRow>> = [
   {
     accessorKey: "name",
     header: "Produk",
@@ -28,7 +28,7 @@ const COLUMNS: Column<ProductRow>[] = [
 ];
 const NUMERIC = ["cost", "price", "stock"];
 
-export function ProductsTable({ products }: { products: ProductRow[] }) {
+export function ProductsTable({ products }: { products: Array<ProductRow> }) {
   return (
     <DataTable
       columns={COLUMNS}

@@ -12,7 +12,7 @@ export interface Totals {
 }
 
 /** Dipakai HP kasir dan server, supaya totalnya pasti sama. */
-export function calculateTotals(lines: readonly CartLine[], discount = 0): Totals {
+export function calculateTotals(lines: ReadonlyArray<CartLine>, discount = 0): Totals {
   let subtotal = 0;
   for (const line of lines) {
     assertRupiah(line.price, "Harga");
@@ -36,7 +36,7 @@ export function calculateChange(total: number, paid: number): number {
 const NOTES = [5_000, 10_000, 20_000, 50_000, 100_000];
 
 /** Saran tombol uang tunai: uang pas, lalu pembulatan ke pecahan di atasnya. */
-export function suggestCash(total: number): number[] {
+export function suggestCash(total: number): Array<number> {
   const options = new Set<number>([total]);
   for (const note of NOTES) options.add(Math.ceil(total / note) * note);
   return [...options]

@@ -12,13 +12,13 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "pnpm build && pnpm start",
+    command: "pnpm db:migrate && pnpm build && pnpm start",
     url: `http://localhost:${PORT}/login`,
     reuseExistingServer: false,
     env: {
       NODE_ENV: "production",
       PORT: String(PORT),
-      DATABASE_PATH: ":memory:",
+      DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgres://localhost:5432/lakubos_e2e",
       SESSION_SECRET: "playwright",
       INSECURE_COOKIES: "true",
       REVENUECAT_WEBHOOK_SECRET: "playwright",

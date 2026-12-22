@@ -17,7 +17,7 @@ export type Permission =
   | "subscription:manage"
   | "device:manage";
 
-const PERMISSIONS: Record<Role, readonly Permission[]> = {
+const PERMISSIONS: Record<Role, ReadonlyArray<Permission>> = {
   OWNER: [
     "sale:create",
     "sale:void",

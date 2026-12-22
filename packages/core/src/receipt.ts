@@ -5,7 +5,7 @@ export interface ReceiptData {
   number: string;
   dateText: string;
   cashier: string;
-  items: { name: string; qty: number; price: number }[];
+  items: Array<{ name: string; qty: number; price: number }>;
   subtotal: number;
   discount: number;
   total: number;
@@ -26,8 +26,8 @@ function center(text: string, width: number): string {
   return " ".repeat(Math.floor((width - t.length) / 2)) + t;
 }
 
-function wrap(text: string, width: number): string[] {
-  const out: string[] = [];
+function wrap(text: string, width: number): Array<string> {
+  const out: Array<string> = [];
   for (let rest = text.trim(); rest.length > 0; ) {
     if (rest.length <= width) {
       out.push(rest);
@@ -42,7 +42,7 @@ function wrap(text: string, width: number): string[] {
 }
 
 /** 32 kolom = kertas 58 mm, 48 kolom = kertas 80 mm. */
-export function receiptLines(r: ReceiptData, width: 32 | 48 = 32): string[] {
+export function receiptLines(r: ReceiptData, width: 32 | 48 = 32): Array<string> {
   const line = "-".repeat(width);
   const out = [
     ...wrap(r.storeName, width).map((l) => center(l, width)),
@@ -73,8 +73,8 @@ export function receiptLines(r: ReceiptData, width: 32 | 48 = 32): string[] {
 }
 
 /** Byte ESC/POS buat printer thermal. Karakter di luar ASCII diganti "?". */
-export function encodeEscPos(lines: readonly string[]): Uint8Array {
-  const bytes: number[] = [0x1b, 0x40]; // reset printer
+export function encodeEscPos(lines: ReadonlyArray<string>): Uint8Array {
+  const bytes: Array<number> = [0x1b, 0x40]; // reset printer
   for (const line of lines) {
     for (const char of line) {
       const code = char.codePointAt(0) ?? 0x3f;

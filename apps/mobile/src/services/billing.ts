@@ -10,7 +10,7 @@ export interface Offer {
 
 export interface BillingService {
   readonly available: boolean;
-  offers(storeId: string): Promise<Offer[]>;
+  offers(storeId: string): Promise<Array<Offer>>;
   /** null = pembeli membatalkan. */
   buy(storeId: string, offerId: string): Promise<Entitlement | null>;
   restore(storeId: string): Promise<Entitlement>;
@@ -31,7 +31,7 @@ function toEntitlement(info: CustomerInfo): Entitlement {
 }
 
 let configuredFor: string | undefined;
-let packages: PurchasesPackage[] = [];
+let packages: Array<PurchasesPackage> = [];
 
 /** ID toko dipakai sebagai pembeli, jadi langganan nempel ke toko. */
 function configure(storeId: string) {

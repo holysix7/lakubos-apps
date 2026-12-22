@@ -9,9 +9,9 @@ import type { Route } from "./+types/dashboard";
 
 export const meta: Route.MetaFunction = () => [{ title: "Ringkasan | Lakubos" }];
 
-export function loader({ context }: Route.LoaderArgs) {
+export async function loader({ context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
-  const state = dehydrateData(dashboardQuery(store.id).queryKey, loadDashboard(getDb(), store));
+  const state = dehydrateData(dashboardQuery(store.id).queryKey, await loadDashboard(getDb(), store));
   return { storeId: store.id, state };
 }
 

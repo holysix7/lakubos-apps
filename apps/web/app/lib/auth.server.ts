@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { and, eq, gte, lt, or, TransactionRollbackError } from "drizzle-orm";
 import { createContext, createCookieSessionStorage, type MiddlewareFunction, redirect } from "react-router";
-import { type Db, getDb, tx } from "./db.server";
+import { type Db, getDb } from "./db.server";
+import { devices, owners, pairingCodes, stores } from "./schema.server";
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -27,7 +29,7 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
 export interface Store {
   id: string;
   name: string;
-  utc_offset_minutes: number;
+  utcOffsetMinutes: number;
 }
 
 export async function registerOwner(
@@ -38,18 +40,28 @@ export async function registerOwner(
   const passwordHash = await hashPassword(input.password);
   const now = new Date().toISOString();
   const ownerId = randomUUID();
-  return tx(db, () => {
-    if (db.prepare("SELECT 1 FROM owners WHERE email = ?").get(email)) return null;
-    const storeId = randomUUID();
-    db.prepare("INSERT INTO stores VALUES (?, ?, ?, ?)").run(
-      storeId,
-      input.storeName,
-      input.utcOffsetMinutes,
-      now,
-    );
-    db.prepare("INSERT INTO owners VALUES (?, ?, ?, ?, ?)").run(ownerId, storeId, email, passwordHash, now);
-    return ownerId;
-  });
+  const storeId = randomUUID();
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(stores).values({
+        id: storeId,
+        name: input.storeName,
+        utcOffsetMinutes: input.utcOffsetMinutes,
+        createdAt: now,
+      });
+      const created = await tx
+        .insert(owners)
+        .values({ id: ownerId, storeId, email, passwordHash, createdAt: now })
+        .onConflictDoNothing({ target: owners.email })
+        .returning({ id: owners.id });
+      // Email sudah dipakai: tokonya ikut dibatalkan.
+      if (created.length === 0) tx.rollback();
+    });
+  } catch (error) {
+    if (error instanceof TransactionRollbackError) return null;
+    throw error;
+  }
+  return ownerId;
 }
 
 const MAX_FAILURES = 10;
@@ -68,11 +80,12 @@ export async function loginOwner(
   const entry = failures.get(email);
   if (entry && entry.resetAt > now && entry.count >= MAX_FAILURES) return "LOCKED";
 
-  const owner = db.prepare("SELECT id, password_hash FROM owners WHERE email = ?").get(email) as
-    | { id: string; password_hash: string }
-    | undefined;
+  const [owner] = await db
+    .select({ id: owners.id, passwordHash: owners.passwordHash })
+    .from(owners)
+    .where(eq(owners.email, email));
   // Tetap hitung hash walau email tidak ada, supaya waktunya tidak membocorkan email terdaftar.
-  const ok = await verifyPassword(password, owner?.password_hash ?? (await dummyHash));
+  const ok = await verifyPassword(password, owner?.passwordHash ?? (await dummyHash));
   if (owner && ok) {
     failures.delete(email);
     return owner.id;
@@ -100,7 +113,7 @@ function sessionStorage() {
       secure: production && process.env.INSECURE_COOKIES !== "true",
       path: "/",
       maxAge: 60 * 60 * 24 * 14,
-      secrets: [secret ?? "dev-only-secret"],
+      secrets: [secret || "dev-only-secret"],
     },
   });
 }
@@ -120,12 +133,14 @@ export async function endSession(request: Request) {
 
 async function findStore(request: Request): Promise<Store | undefined> {
   const session = await sessionStorage().getSession(request.headers.get("Cookie"));
-  return getDb()
-    .prepare(
-      `SELECT s.id, s.name, s.utc_offset_minutes FROM owners o
-       JOIN stores s ON s.id = o.store_id WHERE o.id = ?`,
-    )
-    .get(session.get("ownerId") ?? "") as Store | undefined;
+  const ownerId = session.get("ownerId");
+  if (!ownerId) return undefined;
+  const [store] = await getDb()
+    .select({ id: stores.id, name: stores.name, utcOffsetMinutes: stores.utcOffsetMinutes })
+    .from(owners)
+    .innerJoin(stores, eq(stores.id, owners.storeId))
+    .where(eq(owners.id, ownerId));
+  return store;
 }
 
 /** Toko milik owner yang login. Sengaja tanpa nilai awal: dibaca di luar grup protected langsung error. */
@@ -147,44 +162,52 @@ export const guestMiddleware: MiddlewareFunction<Response> = async ({ request })
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const PAIRING_TTL_MS = 10 * 60_000;
 
-export function createPairingCode(db: Db, storeId: string, now = Date.now()): string {
+export async function createPairingCode(db: Db, storeId: string, now = Date.now()): Promise<string> {
   const code = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
-  db.prepare("DELETE FROM pairing_codes WHERE store_id = ? OR expires_at < ?").run(storeId, now);
-  db.prepare("INSERT INTO pairing_codes VALUES (?, ?, ?)").run(sha256(code), storeId, now + PAIRING_TTL_MS);
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(pairingCodes)
+      .where(or(eq(pairingCodes.storeId, storeId), lt(pairingCodes.expiresAt, new Date(now).toISOString())));
+    await tx
+      .insert(pairingCodes)
+      .values({ codeHash: sha256(code), storeId, expiresAt: new Date(now + PAIRING_TTL_MS).toISOString() });
+  });
   return code;
 }
 
 export function pairDevice(db: Db, code: string, deviceName: string, now = Date.now()) {
-  return tx(db, () => {
-    const row = db
-      .prepare(
-        `DELETE FROM pairing_codes WHERE code_hash = ? AND expires_at >= ?
-         RETURNING store_id`,
-      )
-      .get(sha256(code), now) as { store_id: string } | undefined;
-    if (!row) return null;
+  const at = new Date(now).toISOString();
+  return db.transaction(async (tx) => {
+    const [pairing] = await tx
+      .delete(pairingCodes)
+      .where(and(eq(pairingCodes.codeHash, sha256(code)), gte(pairingCodes.expiresAt, at)))
+      .returning({ storeId: pairingCodes.storeId });
+    if (!pairing) return null;
     const token = randomBytes(32).toString("base64url");
-    db.prepare("INSERT INTO devices (id, store_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)").run(
-      randomUUID(),
-      row.store_id,
-      deviceName,
-      sha256(token),
-      new Date(now).toISOString(),
-    );
-    const store = db.prepare("SELECT name FROM stores WHERE id = ?").get(row.store_id) as { name: string };
-    return { token, storeId: row.store_id, storeName: store.name };
+    await tx.insert(devices).values({
+      id: randomUUID(),
+      storeId: pairing.storeId,
+      name: deviceName,
+      tokenHash: sha256(token),
+      createdAt: at,
+    });
+    const [store] = await tx.select({ name: stores.name }).from(stores).where(eq(stores.id, pairing.storeId));
+    return { token, storeId: pairing.storeId, storeName: store!.name };
   });
 }
 
-export function storeHasDevice(db: Db, storeId: string): boolean {
-  return db.prepare("SELECT 1 FROM devices WHERE store_id = ? LIMIT 1").get(storeId) !== undefined;
+export async function storeHasDevice(db: Db, storeId: string): Promise<boolean> {
+  const rows = await db.select({ id: devices.id }).from(devices).where(eq(devices.storeId, storeId)).limit(1);
+  return rows.length > 0;
 }
 
-export function requireDevice(db: Db, request: Request): { id: string; storeId: string } {
+export async function requireDevice(db: Db, request: Request): Promise<{ id: string; storeId: string }> {
   const token = /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1] ?? "";
-  const device = db
-    .prepare("UPDATE devices SET last_seen_at = ? WHERE token_hash = ? RETURNING id, store_id AS storeId")
-    .get(new Date().toISOString(), sha256(token)) as { id: string; storeId: string } | undefined;
+  const [device] = await db
+    .update(devices)
+    .set({ lastSeenAt: new Date().toISOString() })
+    .where(eq(devices.tokenHash, sha256(token)))
+    .returning({ id: devices.id, storeId: devices.storeId });
   if (!device) throw Response.json({ error: "HP ini belum terhubung ke toko" }, { status: 401 });
   return device;
 }

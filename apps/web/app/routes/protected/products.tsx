@@ -7,9 +7,9 @@ import type { Route } from "./+types/products";
 
 export const meta: Route.MetaFunction = () => [{ title: "Produk | Lakubos" }];
 
-export function loader({ context }: Route.LoaderArgs) {
+export async function loader({ context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
-  return { products: listProducts(getDb(), store.id) };
+  return { products: await listProducts(getDb(), store.id) };
 }
 
 export default function Products({ loaderData }: Route.ComponentProps) {

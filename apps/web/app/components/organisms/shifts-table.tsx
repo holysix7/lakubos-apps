@@ -6,18 +6,18 @@ import { type Column, DataTable } from "./data-table";
 
 type Row = ShiftRow & { offset: number };
 
-const COLUMNS: Column<Row>[] = [
-  { accessorKey: "cashier_name", header: "Kasir" },
+const COLUMNS: Array<Column<Row>> = [
+  { accessorKey: "cashierName", header: "Kasir" },
   {
-    accessorKey: "opened_at",
+    accessorKey: "openedAt",
     header: "Buka",
-    cell: ({ row }) => localTime(row.original.opened_at, row.original.offset),
+    cell: ({ row }) => localTime(row.original.openedAt, row.original.offset),
   },
   {
-    accessorKey: "closed_at",
+    accessorKey: "closedAt",
     header: "Tutup",
     cell: ({ row }) =>
-      row.original.closed_at ? localTime(row.original.closed_at, row.original.offset) : "Masih buka",
+      row.original.closedAt ? localTime(row.original.closedAt, row.original.offset) : "Masih buka",
   },
   {
     accessorKey: "difference",
@@ -32,7 +32,7 @@ const COLUMNS: Column<Row>[] = [
 ];
 const NUMERIC = ["difference"];
 
-export function ShiftsTable({ shifts, offset }: { shifts: ShiftRow[]; offset: number }) {
+export function ShiftsTable({ shifts, offset }: { shifts: Array<ShiftRow>; offset: number }) {
   // TanStack Table butuh referensi data yang stabil antar render.
   const data = useMemo(() => shifts.map((shift) => ({ ...shift, offset })), [shifts, offset]);
   return (

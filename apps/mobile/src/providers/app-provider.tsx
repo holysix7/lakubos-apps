@@ -24,7 +24,7 @@ interface AppContextValue {
   refresh(): Promise<void>;
   /** Sync di belakang layar. Gagal tidak apa-apa, nanti dicoba lagi. */
   syncSoon(): void;
-  cart: CartLine[];
+  cart: Array<CartLine>;
   /** ID transaksi yang akan dibuat dari keranjang ini. */
   saleId: string;
   setQty(product: Product, qty: number): void;
@@ -49,7 +49,7 @@ export function AppProvider({ children, onReady }: { children: ReactNode; onRead
     plan: "FREE",
   });
   const [user, setUserState] = useState<User | null>(null);
-  const [cart, setCart] = useState<CartLine[]>([]);
+  const [cart, setCart] = useState<Array<CartLine>>([]);
   const [saleId, setSaleId] = useState("");
 
   const load = useCallback(async (c: Ctx) => {

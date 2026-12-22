@@ -5,14 +5,15 @@ import { listSales, parseDay, salesCsv, storeToday } from "~/lib/reports.server"
 import { getEntitlement } from "~/lib/subscription.server";
 import type { Route } from "./+types/sales-csv";
 
-export function loader({ request, context }: Route.LoaderArgs) {
+export async function loader({ request, context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
   const db = getDb();
-  if (!PLAN_LIMITS[getEntitlement(db, store.id).plan].exportReports) {
+  const { plan } = await getEntitlement(db, store.id);
+  if (!PLAN_LIMITS[plan].exportReports) {
     throw new Response("Export laporan cuma ada di Lakubos Pro", { status: 403 });
   }
   const day = parseDay(new URL(request.url).searchParams.get("day"), storeToday(store));
-  return new Response(salesCsv(listSales(db, store, day)), {
+  return new Response(salesCsv(await listSales(db, store, day)), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="lakubos-${day}.csv"`,

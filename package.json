@@ -14,7 +14,10 @@
     "test:e2e": "turbo run test:e2e",
     "typecheck": "turbo run typecheck",
     "lint": "biome check .",
-    "format": "biome check --write ."
+    "format": "biome check --write .",
+    "db:generate": "pnpm --filter @lakubos/web db:generate",
+    "db:migrate": "pnpm --filter @lakubos/web db:migrate",
+    "db:seed": "pnpm --filter @lakubos/web db:seed"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

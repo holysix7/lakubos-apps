@@ -64,7 +64,7 @@ export function createApiClient({
   return {
     pair: (code: string, deviceName: string): Promise<PairResponse> =>
       request("/api/pair", pairResponse, { code, deviceName }),
-    sync: (events: SyncEvent[]): Promise<SyncResponse> => request("/api/sync", syncResponse, { events }),
+    sync: (events: Array<SyncEvent>): Promise<SyncResponse> => request("/api/sync", syncResponse, { events }),
     entitlement: (): Promise<EntitlementResponse> => request("/api/entitlement", entitlementResponse),
   };
 }

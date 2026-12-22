@@ -2,7 +2,7 @@ import type { Plan } from "@lakubos/core";
 import { Form, NavLink } from "react-router";
 import { Icon, type IconName } from "../atoms/icon";
 
-const LINKS: { to: string; label: string; icon: IconName }[] = [
+const LINKS: Array<{ to: string; label: string; icon: IconName }> = [
   { to: "/dashboard", label: "Ringkasan", icon: "chart" },
   { to: "/sales", label: "Transaksi", icon: "bill" },
   { to: "/products", label: "Produk", icon: "product" },

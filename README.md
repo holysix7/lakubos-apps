@@ -2,12 +2,14 @@
 
 Aplikasi kasir buat toko retail kecil. Bisa jualan tanpa internet, lalu sync ke dashboard web.
 
+**Mulai dari sini:** [Jalanin](#jalanin) · [Proses bisnis](#proses-bisnis) · [Cara kerja data](#cara-kerja-data) · [Database web](#database-web) · [Belum ada](#belum-ada) · [Sebelum rilis](#sebelum-rilis)
+
 ## Isi repo
 
 | Folder                | Isi                                                                                                              |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `apps/mobile`         | App kasir: Expo, Expo Router, Uniwind (Tailwind 4), TanStack Query dan Form, SQLite, RevenueCat                  |
-| `apps/web`            | Dashboard owner dan API: React Router (framework mode), Tailwind 4, TanStack Query dan Table, SQLite bawaan Node |
+| `apps/web`            | Dashboard owner dan API: React Router (framework mode), Tailwind 4, TanStack Query dan Table, Postgres (Drizzle) |
 | `packages/design`     | Warna dan daftar ikon yang dipakai web dan mobile                                                                |
 | `packages/core`       | Hitungan total, kas shift, role, isi paket, struk                                                                |
 | `packages/schema`     | Bentuk data API (Zod), dipakai HP dan server                                                                     |
@@ -15,13 +17,15 @@ Aplikasi kasir buat toko retail kecil. Bisa jualan tanpa internet, lalu sync ke 
 
 ## Jalanin
 
-Butuh Node 22.13 ke atas, pnpm (`npm install -g pnpm`), dan Android Studio buat build lokal.
+Butuh Node 22.13 ke atas, pnpm (`npm install -g pnpm`), Postgres 14 ke atas, dan Android Studio buat build lokal.
 
 ```bash
 pnpm install
 
 # Terminal 1: web + API di http://localhost:5173
-cp apps/web/.env.example apps/web/.env
+cp apps/web/.env.example apps/web/.env   # cek DATABASE_URL
+pnpm db:migrate                           # buat database dan tabel
+pnpm db:seed                              # opsional, isi toko contoh
 pnpm web --host
 
 # Terminal 2: app Android
@@ -50,6 +54,257 @@ pnpm test:e2e      # Playwright
 
 Playwright tidak bisa mengendalikan app Android. Untuk mobile, yang dites adalah app yang sama versi browser.
 Kamera, suara, printer, dan pembelian Pro tetap harus dites di HP.
+
+## Proses bisnis
+
+### Siapa melakukan apa
+
+| Yang dilakukan                         | Kasir | Admin | Owner |
+| -------------------------------------- | :---: | :---: | :---: |
+| Buka shift, jualan, kas masuk/keluar   |  Ya   |  Ya   |  Ya   |
+| Tutup shift sendiri                    |  Ya   |  Ya   |  Ya   |
+| Tutup shift orang lain                 |   -   |  Ya   |  Ya   |
+| Menyetujui pembatalan transaksi        |   -   |  Ya   |  Ya   |
+| Kelola produk, stok, dan harga modal   |   -   |  Ya   |  Ya   |
+| Laporan dan laba di HP                 |   -   |   -   |  Ya   |
+| Kelola pengguna, sync ke web, beli Pro |   -   |   -   |  Ya   |
+
+Daftar ini diatur di `packages/core/src/roles.ts`. Dashboard web cuma untuk owner.
+
+### Dua login yang berbeda
+
+|                      | App kasir di HP                 | Dashboard web                     |
+| -------------------- | ------------------------------- | --------------------------------- |
+| Dipakai oleh         | Owner, admin, kasir             | Owner                             |
+| Masuk dengan         | Pilih nama, lalu PIN 6 angka    | Email dan password                |
+| Dicek di             | SQLite di HP, jadi bisa offline | Server, sesi berlaku 14 hari      |
+| Kalau salah terus    | 5 kali: tunggu 30 detik         | 10 kali: tunggu maksimal 15 menit |
+| Akunnya dibuat lewat | Setup awal, lalu menu Pengguna  | Halaman `/register`               |
+
+Dua akun ini tidak saling terhubung. PIN dan daftar pengguna tidak pernah dikirim ke server.
+Yang menghubungkan HP dan toko di web adalah [kode pairing](#menghubungkan-hp-ke-web).
+
+### Satu hari di warung
+
+```mermaid
+flowchart TD
+    A([Buka app]) --> B{Toko sudah dibuat di HP ini?}
+    B -- Belum --> C[Setup: nama toko, nama owner, PIN]
+    C --> C2[Owner langsung masuk]
+    B -- Sudah --> D[Login: pilih nama, isi PIN]
+    C2 --> P[Tambah produk dan stok awal]
+    P --> E
+    D --> E{Ada shift yang buka?}
+    E -- Tidak --> F[Buka shift: hitung modal kas awal]
+    F --> G
+    E -- Ya --> G[Jualan]
+    G --> H[Transaksi tunai]
+    H --> G
+    G --> I[Kas masuk/keluar, misalnya beli plastik]
+    I --> G
+    G --> J[Batalkan transaksi yang salah]
+    J --> G
+    G --> K[Tutup shift: hitung uang di laci]
+    K --> L{Uangnya cocok?}
+    L -- Cocok --> N([Shift terkunci])
+    L -- Selisih --> M[Hitung ulang atau tulis catatan]
+    M --> N
+```
+
+- Cuma ada satu shift yang buka di satu HP. Pengguna boleh berganti di tengah shift, dan tiap transaksi mencatat siapa kasirnya.
+- Kasir menghitung uang tanpa melihat angka sistem. Selisih baru muncul setelah angka dimasukkan.
+
+> Kas seharusnya = modal awal + penjualan tunai + kas masuk − kas keluar
+
+### Satu transaksi, dari keranjang sampai struk
+
+```mermaid
+flowchart TD
+    A[Cari atau scan produk] --> B[Masuk keranjang, maksimal sebanyak stok]
+    B --> C[Layar Bayar: uang diterima dan diskon]
+    C --> D[Tekan Terima uang]
+    D --> E{Lolos semua cek?}
+    E -- Tidak --> X[Tampilkan alasannya, tidak ada yang tersimpan]
+    X --> C
+    E -- Ya --> F[(Simpan ke SQLite sekaligus)]
+    F --> G[Bunyi Laku, Bos! dan tampilkan kembalian]
+    G --> H[Bagikan struk]
+    G --> I[Transaksi baru]
+    F -. di belakang layar .-> J[Sync ke server]
+```
+
+Yang dicek sebelum disimpan:
+
+1. Pengguna masih aktif dan boleh jualan.
+2. Ada shift yang buka dan keranjang tidak kosong.
+3. Semua produk masih dijual dan stoknya cukup.
+4. Total sama dengan yang dilihat kasir. Kalau harga berubah di tengah jalan, transaksi ditahan.
+5. Diskon tidak lebih besar dari belanjaan dan uang yang diterima cukup.
+
+Kasir tidak menunggu internet. Transaksi selesai begitu tersimpan di HP.
+
+### Status transaksi
+
+```mermaid
+stateDiagram-v2
+    state "PAID (lunas)" as PAID
+    state "VOID (dibatalkan)" as VOID
+    [*] --> PAID: Uang diterima
+    PAID --> VOID: Alasan + PIN owner/admin, shift masih buka
+    PAID --> [*]: Shift ditutup, tidak bisa diubah lagi
+    VOID --> [*]: Stok kembali, tidak dihitung di omzet
+```
+
+## Cara kerja data
+
+### Gambaran besar
+
+```mermaid
+flowchart LR
+    subgraph HP["HP kasir (apps/mobile)"]
+        UI[Layar] --> DATA[Aturan bisnis<br/>src/data]
+        DATA --> LOCAL[(SQLite<br/>data toko)]
+        DATA --> OUT[(SQLite<br/>antrean outbox)]
+        OUT --> SYNC[services/sync]
+    end
+    subgraph SERVER["Server (apps/web)"]
+        API[routes/api] --> LIB[lib/*.server.ts]
+        WEB[routes/protected] --> LIB
+        LIB --> PG[(Postgres)]
+    end
+    SYNC -- "HTTPS + token HP" --> API
+    BROWSER[Browser owner] -- "cookie sesi" --> WEB
+    HP -. beli Pro .-> RC[RevenueCat]
+    RC -- webhook --> API
+```
+
+- **SQLite di HP adalah sumber utama untuk kasir.** Semua layar kasir membaca dan menulis ke sana, bukan ke server.
+- **Postgres adalah salinan di server** untuk dashboard owner. Browser tidak lewat `/api`, tapi langsung lewat `loader` dan `action`.
+- Data usaha mengalir satu arah, dari HP ke server. Yang turun ke HP cuma status paket Free/Pro.
+
+### Dari tombol Bayar sampai dashboard owner
+
+```mermaid
+sequenceDiagram
+    actor K as Kasir
+    participant App as App kasir
+    participant DB as SQLite HP
+    participant API as Server
+    participant PG as Postgres
+    actor O as Owner di browser
+
+    K->>App: Terima uang
+    rect rgba(120, 160, 120, 0.15)
+        Note over App,DB: Satu transaksi SQLite, berhasil semua atau batal semua
+        App->>DB: Simpan transaksi dan itemnya
+        App->>DB: Kurangi stok, catat mutasi SALE
+        App->>DB: Tambah event SALE_CREATED ke outbox
+    end
+    App-->>K: Laku, Bos! + kembalian
+    App->>DB: Ambil event PENDING, maksimal 100
+    App->>API: POST /api/sync
+    API->>PG: Cek token HP, ketahui tokonya
+    loop Tiap event, satu transaksi Postgres
+        API->>PG: Catat ID event, lewati kalau sudah ada
+        API->>API: Validasi dan hitung ulang total
+        API->>PG: Simpan data dan mutasi stok
+    end
+    API-->>App: Hasil per event
+    App->>DB: Tandai SENT atau REJECTED
+    App->>API: GET /api/entitlement
+    API-->>App: Free atau Pro
+    O->>API: Minta data terbaru tiap 10 detik
+    API-->>O: Omzet dan transaksi baru
+```
+
+### Antrean outbox
+
+```mermaid
+flowchart LR
+    A[Data ditulis ke SQLite] --> P[PENDING]
+    P --> K{Kirim ke server}
+    K -- Offline atau server error --> P
+    K -- ACCEPTED atau DUPLICATE --> S[SENT]
+    K -- Datanya salah --> R[REJECTED]
+```
+
+Sync berjalan kalau HP sudah terhubung ke web, yaitu:
+
+- setelah buka/tutup shift, transaksi, pembatalan, dan perubahan produk atau stok
+- tiap 1 menit, saat app dibuka, dan saat app kembali ke layar
+- saat owner menekan **Sync sekarang** di **Lainnya → Sync ke web**
+
+| Event           | Kapan dibuat                          | Yang dilakukan server                         |
+| --------------- | ------------------------------------- | --------------------------------------------- |
+| `PRODUCT_SAVED` | Produk ditambah atau diubah           | Simpan versi terbaru produk                   |
+| `STOCK_MOVED`   | Stok awal, barang masuk, hitung ulang | Catat mutasi stok                             |
+| `SHIFT_OPENED`  | Buka shift                            | Catat shift dan modal awal                    |
+| `SALE_CREATED`  | Transaksi lunas                       | Hitung ulang total, simpan, catat stok keluar |
+| `SALE_VOIDED`   | Transaksi dibatalkan                  | Ubah jadi VOID, catat stok kembali            |
+| `SHIFT_CLOSED`  | Tutup shift                           | Simpan kas seharusnya, kas dihitung, catatan  |
+
+Bentuk tiap event ada di `packages/schema/src/index.ts`.
+
+**Yang tidak dikirim ke server:** pengguna dan PIN, rincian kas masuk/keluar, dan pengaturan HP. Data ini hilang kalau HP hilang.
+
+### Kalau ada yang tidak beres
+
+| Kejadian                                   | Yang terjadi                                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Internet mati                              | Kasir tetap jualan. Event menunggu di outbox dan dikirim berurutan saat online       |
+| Tombol bayar tertekan dua kali             | ID transaksi sudah dibuat sejak keranjang dimulai, jadi tetap satu transaksi         |
+| Terkirim, tapi jawaban server tidak sampai | HP mengirim ulang, server mengenali ID event dan menjawab `DUPLICATE`                |
+| Satu event datanya salah                   | Cuma event itu yang ditolak, yang lain tetap masuk. Alasannya tampil di menu Sync    |
+| Server atau Postgres mati                  | Event tetap `PENDING` dan dicoba lagi                                                |
+| HP diputus dari web                        | Token dihapus dan HP butuh kode baru dari toko yang sama. Data dan antrean tetap ada |
+| HP hilang atau rusak                       | Yang sudah ter-sync aman di server, tapi **belum bisa** ditarik ke HP baru           |
+
+Event `REJECTED` tidak dikirim ulang otomatis. Artinya data di HP dan server berbeda, jadi penyebabnya perlu dicek.
+
+### Menghubungkan HP ke web
+
+```mermaid
+sequenceDiagram
+    actor O as Owner
+    participant W as Dashboard web
+    participant S as Server
+    participant H as App kasir
+
+    O->>W: Daftar atau login
+    O->>W: HP kasir, Buat kode
+    W->>S: Minta kode
+    S-->>W: 8 karakter, berlaku 10 menit, sekali pakai
+    O->>H: Lainnya, Sync ke web, isi kode
+    H->>S: POST /api/pair
+    S-->>H: Token HP dan ID toko
+    H->>H: Simpan token di SecureStore
+    H->>S: Kirim semua antrean, termasuk sebelum terhubung
+```
+
+Server cuma menyimpan hash kode dan token. Tiap permintaan dari HP membawa token itu, dan dari situ server tahu datanya milik toko mana. HP tidak bisa memilih toko sendiri.
+
+### Langganan Pro
+
+```mermaid
+sequenceDiagram
+    actor O as Owner
+    participant H as App kasir
+    participant R as Play Store + RevenueCat
+    participant S as Server
+
+    O->>H: Pilih paket di Lakubos Pro
+    H->>R: Bayar atas nama ID toko
+    R-->>H: Pembelian berhasil
+    H->>H: Pro langsung aktif di HP
+    R->>S: Webhook dengan secret
+    S->>S: Simpan status langganan toko
+    H->>S: GET /api/entitlement tiap sync
+    S-->>H: Status terbaru
+```
+
+- HP harus sudah terhubung ke web, karena langganan menempel ke toko, bukan ke orang.
+- Saat offline, Pro tetap jalan sampai 3 hari setelah masa berlakunya habis.
+- Kalau langganan habis, toko turun ke Free. Jualan dan data lama tetap bisa dipakai, tapi menambah produk atau kasir di atas batas Free ditolak.
 
 ## Atomic design
 
@@ -82,6 +337,22 @@ Halaman di `protected` harus punya `loader`, supaya sesi tetap dicek saat pindah
 - `loader` mengisi data awal, jadi halaman langsung tampil dari server.
 - React Query mengambil alih cache itu dan menyegarkan omzet serta transaksi hari ini tiap 10 detik lewat `/live/*`. Tab yang tidak dilihat berhenti meminta data.
 - Halaman lain (produk, HP kasir) cukup pakai `loader` dan `action`. Jangan pakai React Query untuk data yang tidak perlu update sendiri.
+
+## Database web
+
+Tabel didefinisikan di `apps/web/app/lib/schema.server.ts` dan dikelompokkan per schema Postgres:
+
+| Schema        | Tabel                                          |
+| ------------- | ---------------------------------------------- |
+| `identity`    | `stores`, `owners`, `devices`, `pairing_codes` |
+| `inventory`   | `products`, `stock_movements`                  |
+| `pos`         | `shifts`, `sales`, `sale_items`                |
+| `billing`     | `subscriptions`                                |
+| `integration` | `sync_events`, `webhook_events`                |
+
+- **Mengubah tabel**: edit file schema, jalankan `pnpm db:generate --name nama_perubahan`, cek SQL-nya di `apps/web/db/migrations`, lalu `pnpm db:migrate`. Migration yang sudah dirilis jangan diedit.
+- **Data contoh**: `pnpm db:seed` membuat ulang satu toko Pro dan satu toko Free. Toko lain tidak disentuh, dan cuma bisa ke database lokal. Akunnya ada di `apps/web/db/seed.ts`.
+- **Tes**: unit test memakai PGlite, jadi tidak butuh server Postgres. `test:e2e` memakai database `lakubos_e2e`, bisa diganti lewat `E2E_DATABASE_URL`.
 
 ## Ikon, warna, dan font
 
@@ -121,4 +392,6 @@ Isi paket Free dan Pro diatur di `packages/core/src/plans.ts`.
 
 - `id.lakubos.app` di `apps/mobile/app.json` tidak bisa diganti setelah app terbit di Play Store.
 - `SESSION_SECRET` wajib diisi di production.
-- Database web berupa satu file SQLite, jadi hosting-nya harus punya disk permanen dan backup.
+- Isi `DATABASE_URL` dengan Postgres production dan nyalakan backup otomatisnya.
+- Jalankan `pnpm db:migrate` tiap deploy, sebelum server versi baru menyala. Server tidak menjalankannya sendiri.
+- Taruh server dan database di region yang sama, karena satu kali sync berisi banyak query.

@@ -8,10 +8,10 @@ import { EmptyState } from "../molecules/empty-state";
 export interface Device {
   id: string;
   name: string;
-  last_seen_at: string | null;
+  lastSeenAt: string | null;
 }
 
-export function DeviceList({ devices, offset }: { devices: Device[]; offset: number }) {
+export function DeviceList({ devices, offset }: { devices: Array<Device>; offset: number }) {
   if (devices.length === 0) {
     return (
       <Panel>
@@ -28,8 +28,8 @@ export function DeviceList({ devices, offset }: { devices: Device[]; offset: num
             <span className="flex-1">
               {device.name}
               <span className="block text-muted text-sm">
-                {device.last_seen_at
-                  ? `Terakhir sync ${localTime(device.last_seen_at, offset)}`
+                {device.lastSeenAt
+                  ? `Terakhir sync ${localTime(device.lastSeenAt, offset)}`
                   : "Belum pernah sync"}
               </span>
             </span>

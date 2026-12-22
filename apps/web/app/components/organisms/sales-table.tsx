@@ -6,14 +6,14 @@ import { type Column, DataTable } from "./data-table";
 
 type Row = SaleRow & { offset: number };
 
-const COLUMNS: Column<Row>[] = [
+const COLUMNS: Array<Column<Row>> = [
   { accessorKey: "number", header: "Nomor" },
   {
-    accessorKey: "created_at",
+    accessorKey: "createdAt",
     header: "Waktu",
-    cell: ({ row }) => localTime(row.original.created_at, row.original.offset),
+    cell: ({ row }) => localTime(row.original.createdAt, row.original.offset),
   },
-  { accessorKey: "cashier_name", header: "Kasir" },
+  { accessorKey: "cashierName", header: "Kasir" },
   {
     accessorKey: "status",
     header: "Status",
@@ -21,7 +21,7 @@ const COLUMNS: Column<Row>[] = [
       row.original.status === "PAID" ? (
         "Lunas"
       ) : (
-        <span className="text-danger">Batal: {row.original.void_reason}</span>
+        <span className="text-danger">Batal: {row.original.voidReason}</span>
       ),
   },
   {
@@ -36,7 +36,7 @@ const COLUMNS: Column<Row>[] = [
 ];
 const NUMERIC = ["total"];
 
-export function SalesTable({ sales, offset }: { sales: SaleRow[]; offset: number }) {
+export function SalesTable({ sales, offset }: { sales: Array<SaleRow>; offset: number }) {
   // TanStack Table butuh referensi data yang stabil antar render.
   const data = useMemo(() => sales.map((sale) => ({ ...sale, offset })), [sales, offset]);
   return (

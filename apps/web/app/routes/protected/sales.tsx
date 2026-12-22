@@ -9,9 +9,9 @@ import type { Route } from "./+types/sales";
 
 export const meta: Route.MetaFunction = () => [{ title: "Transaksi | Lakubos" }];
 
-export function loader({ request, context }: Route.LoaderArgs) {
+export async function loader({ request, context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
-  const data = loadSales(getDb(), store, new URL(request.url).searchParams.get("day"));
+  const data = await loadSales(getDb(), store, new URL(request.url).searchParams.get("day"));
   const state = dehydrateData(salesQuery(store.id, data.day).queryKey, data);
   return { storeId: store.id, day: data.day, state };
 }

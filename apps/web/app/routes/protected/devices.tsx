@@ -1,32 +1,40 @@
+import { and, eq } from "drizzle-orm";
 import { Form } from "react-router";
+import { z } from "zod";
 import { Button } from "~/components/atoms/button";
 import { PageTitle } from "~/components/atoms/heading";
 import { Panel } from "~/components/atoms/panel";
-import { type Device, DeviceList } from "~/components/organisms/device-list";
+import { DeviceList } from "~/components/organisms/device-list";
 import { createPairingCode, storeContext } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
+import { devices } from "~/lib/schema.server";
 import type { Route } from "./+types/devices";
 
 export const meta: Route.MetaFunction = () => [{ title: "HP kasir | Lakubos" }];
 
-export function loader({ context }: Route.LoaderArgs) {
+export async function loader({ context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
-  const devices = getDb()
-    .prepare("SELECT id, name, last_seen_at FROM devices WHERE store_id = ? ORDER BY created_at")
-    .all(store.id) as unknown as Device[];
-  return { offset: store.utc_offset_minutes, devices: devices.map((d) => ({ ...d })) };
+  const rows = await getDb()
+    .select({ id: devices.id, name: devices.name, lastSeenAt: devices.lastSeenAt })
+    .from(devices)
+    .where(eq(devices.storeId, store.id))
+    .orderBy(devices.createdAt);
+  return { offset: store.utcOffsetMinutes, devices: rows };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
   const store = context.get(storeContext);
   const form = await request.formData();
   if (form.get("intent") === "remove") {
-    getDb()
-      .prepare("DELETE FROM devices WHERE id = ? AND store_id = ?")
-      .run(String(form.get("id")), store.id);
+    const id = z.uuid().safeParse(form.get("id")).data;
+    if (id) {
+      await getDb()
+        .delete(devices)
+        .where(and(eq(devices.id, id), eq(devices.storeId, store.id)));
+    }
     return { code: null };
   }
-  return { code: createPairingCode(getDb(), store.id) };
+  return { code: await createPairingCode(getDb(), store.id) };
 }
 
 export default function Devices({ loaderData, actionData }: Route.ComponentProps) {

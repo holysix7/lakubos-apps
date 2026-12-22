@@ -1,6 +1,8 @@
-import { activePlan, type Entitlement, type Plan } from "@lakubos/core";
+import { activePlan, type Entitlement } from "@lakubos/core";
+import { eq, gte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { type Db, tx } from "./db.server";
+import type { Db } from "./db.server";
+import { stores, subscriptions, webhookEvents } from "./schema.server";
 
 /** Harus sama dengan ID entitlement di RevenueCat. */
 const PRO_ENTITLEMENT = "pro";
@@ -33,38 +35,49 @@ const LIFECYCLE = new Set([
 ]);
 
 /** app_user_id = ID toko, jadi langganan nempel ke toko dan bukan ke orangnya. */
-export function applyRevenueCatEvent(db: Db, e: RevenueCatEvent): "APPLIED" | "IGNORED" {
-  return tx(db, () => {
-    const seen = db
-      .prepare("INSERT INTO webhook_events VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
-      .run(e.id, e.type, new Date().toISOString());
-    if (seen.changes === 0) return "IGNORED";
+export function applyRevenueCatEvent(db: Db, e: RevenueCatEvent): Promise<"APPLIED" | "IGNORED"> {
+  return db.transaction(async (tx) => {
+    const seen = await tx
+      .insert(webhookEvents)
+      .values({ id: e.id, type: e.type, receivedAt: new Date().toISOString() })
+      .onConflictDoNothing()
+      .returning({ id: webhookEvents.id });
+    if (seen.length === 0) return "IGNORED";
     if (!LIFECYCLE.has(e.type) || !e.entitlement_ids?.includes(PRO_ENTITLEMENT)) return "IGNORED";
-    if (!db.prepare("SELECT 1 FROM stores WHERE id = ?").get(e.app_user_id ?? "")) return "IGNORED";
+    // ID anonim dari RevenueCat bukan UUID, jadi pasti bukan toko.
+    const storeId = z.uuid().safeParse(e.app_user_id).data;
+    if (!storeId) return "IGNORED";
+    const [store] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, storeId));
+    if (!store) return "IGNORED";
 
     const expired = e.type === "EXPIRATION";
-    const expiresAt = expired
-      ? null
-      : e.expiration_at_ms == null
-        ? null
-        : Math.max(e.expiration_at_ms, e.grace_period_expiration_at_ms ?? 0);
+    const values = {
+      plan: expired ? ("FREE" as const) : ("PRO" as const),
+      expiresAtMs:
+        expired || e.expiration_at_ms == null
+          ? null
+          : Math.max(e.expiration_at_ms, e.grace_period_expiration_at_ms ?? 0),
+      lastEventAtMs: e.event_timestamp_ms,
+    };
     // Webhook bisa datang tidak berurutan, jadi event lama tidak boleh menimpa yang baru.
-    const result = db
-      .prepare(
-        `INSERT INTO subscriptions VALUES (?, ?, ?, ?)
-         ON CONFLICT (store_id) DO UPDATE SET plan = excluded.plan, expires_at = excluded.expires_at,
-           last_event_at = excluded.last_event_at
-         WHERE excluded.last_event_at >= subscriptions.last_event_at`,
-      )
-      .run(e.app_user_id!, expired ? "FREE" : "PRO", expiresAt, e.event_timestamp_ms);
-    return result.changes > 0 ? "APPLIED" : "IGNORED";
+    const applied = await tx
+      .insert(subscriptions)
+      .values({ storeId, ...values })
+      .onConflictDoUpdate({
+        target: subscriptions.storeId,
+        set: values,
+        setWhere: gte(sql`excluded.last_event_at_ms`, subscriptions.lastEventAtMs),
+      })
+      .returning({ storeId: subscriptions.storeId });
+    return applied.length > 0 ? "APPLIED" : "IGNORED";
   });
 }
 
-export function getEntitlement(db: Db, storeId: string, now = Date.now()): Entitlement {
-  const row = db
-    .prepare("SELECT plan, expires_at AS expiresAt FROM subscriptions WHERE store_id = ?")
-    .get(storeId) as { plan: Plan; expiresAt: number | null } | undefined;
+export async function getEntitlement(db: Db, storeId: string, now = Date.now()): Promise<Entitlement> {
+  const [row] = await db
+    .select({ plan: subscriptions.plan, expiresAt: subscriptions.expiresAtMs })
+    .from(subscriptions)
+    .where(eq(subscriptions.storeId, storeId));
   if (!row || activePlan(row, now) === "FREE") return { plan: "FREE", expiresAt: null };
-  return { plan: row.plan, expiresAt: row.expiresAt };
+  return row;
 }
