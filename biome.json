@@ -1,0 +1,52 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "**",
+      "!**/*.generated.json",
+      "!**/uniwind-types.d.ts",
+      "!**/build",
+      "!**/dist-web",
+      "!**/.react-router",
+      "!**/.expo",
+      "!apps/mobile/android",
+      "!apps/mobile/ios",
+      "!**/test-results",
+      "!**/playwright-report",
+      "!pnpm-lock.yaml",
+      "!**/.turbo"
+    ]
+  },
+  "vcs": {
+    "enabled": false
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 110
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "linter": {
+    "rules": {
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "useExhaustiveDependencies": "error"
+      },
+      "style": {
+        "noNonNullAssertion": "off"
+      }
+    }
+  }
+}

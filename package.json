@@ -1,0 +1,24 @@
+{
+  "name": "lakubos",
+  "private": true,
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "mobile": "pnpm --filter @lakubos/mobile start",
+    "mobile:android": "pnpm --filter @lakubos/mobile android",
+    "web": "pnpm --filter @lakubos/web dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "typecheck": "turbo run typecheck",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "turbo": "^2.11.17",
+    "typescript": "catalog:"
+  }
+}

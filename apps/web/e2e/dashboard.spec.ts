@@ -1,0 +1,129 @@
+import { randomUUID } from "node:crypto";
+import { createApiClient } from "@lakubos/api-client";
+import type { SyncEvent } from "@lakubos/schema";
+import { expect, test } from "@playwright/test";
+
+/** Event yang sama seperti yang dikirim HP kasir: dua produk, dua transaksi, satu dibatalkan. */
+function dayOfSales(): SyncEvent[] {
+  const at = new Date().toISOString();
+  const shiftId = randomUUID();
+  const kopi = { id: randomUUID(), name: "Kopi Susu", price: 15000, cost: 8000 };
+  const beras = { id: randomUUID(), name: "Beras 5 kg", price: 78000, cost: 71000 };
+  const product = (p: typeof kopi): SyncEvent => ({
+    id: randomUUID(),
+    type: "PRODUCT_SAVED",
+    payload: { ...p, sku: null, active: true },
+  });
+  const sale = (id: string, number: string, p: typeof kopi, qty: number): SyncEvent => ({
+    id: randomUUID(),
+    type: "SALE_CREATED",
+    payload: {
+      id,
+      number,
+      shiftId,
+      cashierName: "Siti",
+      discount: 0,
+      total: p.price * qty,
+      paid: p.price * qty,
+      createdAt: at,
+      items: [{ id: randomUUID(), productId: p.id, name: p.name, price: p.price, cost: p.cost, qty }],
+    },
+  });
+  const wrongSale = randomUUID();
+  return [
+    product(kopi),
+    product(beras),
+    {
+      id: randomUUID(),
+      type: "SHIFT_OPENED",
+      payload: { id: shiftId, cashierName: "Siti", openingCash: 100000, openedAt: at },
+    },
+    sale(randomUUID(), "0001", kopi, 3),
+    sale(wrongSale, "0002", beras, 1),
+    {
+      id: randomUUID(),
+      type: "SALE_VOIDED",
+      payload: { saleId: wrongSale, reason: "Salah input", approvedBy: "Fikri", voidedAt: at },
+    },
+    {
+      id: randomUUID(),
+      type: "SHIFT_CLOSED",
+      payload: { shiftId, expectedCash: 145000, countedCash: 144000, note: "Kembalian salah", closedAt: at },
+    },
+  ];
+}
+
+test("halaman toko butuh login", async ({ page }) => {
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Email").fill("tidak@ada.id");
+  await page.getByLabel("Password").fill("salah-semua");
+  await page.getByRole("button", { name: "Masuk" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Email atau password salah");
+});
+
+test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, request, baseURL }) => {
+  test.setTimeout(90_000);
+  await page.goto("/register");
+  await page.getByLabel("Nama toko").fill("Toko Berkah");
+  await page.getByLabel("Email").fill(`${randomUUID()}@contoh.id`);
+  await page.getByLabel(/^Password/).fill("rahasia-banget");
+  await page.getByRole("button", { name: "Daftar" }).click();
+  await expect(page.getByText("Belum ada HP kasir yang terhubung.")).toBeVisible();
+
+  await page.getByRole("link", { name: "Hubungkan HP pertama" }).click();
+  await page.getByRole("button", { name: "Buat kode untuk HP baru" }).click();
+  const code = await page.getByTestId("pairing-code").innerText();
+  const { token, storeId } = await createApiClient({ baseUrl: baseURL! }).pair(code, "HP depan");
+  const api = createApiClient({ baseUrl: baseURL!, token });
+
+  // Dashboard sudah terbuka duluan, lalu HP mengirim data. Angkanya harus berubah tanpa refresh.
+  await page.getByRole("link", { name: "Ringkasan" }).click();
+  await expect(page.getByText("Rp0", { exact: true })).toBeVisible();
+  const { results } = await api.sync(dayOfSales());
+  expect(results.every((result) => result.status === "ACCEPTED")).toBe(true);
+  await expect(page.getByText("Rp45.000", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/1 transaksi, 3 barang laku, laba kotor Rp21\.000/)).toBeVisible();
+  await expect(page.getByRole("cell", { name: "-Rp1.000" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Produk" }).click();
+  const firstProduct = page.getByRole("row").nth(1);
+  await page.getByRole("button", { name: "Harga jual" }).click();
+  await expect(firstProduct).toContainText("Beras 5 kg");
+  await page.getByRole("button", { name: "Harga jual" }).click();
+  await expect(firstProduct).toContainText("Kopi Susu");
+
+  await page.getByRole("link", { name: "Transaksi" }).click();
+  await expect(page.getByText("Batal: Salah input")).toBeVisible();
+  await expect(page.getByText("Export CSV ada di Pro")).toBeVisible();
+  expect((await page.request.get("/sales.csv")).status()).toBe(403);
+
+  const event = {
+    id: randomUUID(),
+    type: "INITIAL_PURCHASE",
+    event_timestamp_ms: Date.now(),
+    app_user_id: storeId,
+    entitlement_ids: ["pro"],
+    expiration_at_ms: Date.now() + 60_000,
+  };
+  const webhook = (secret: string) =>
+    request.post("/webhooks/revenuecat", { headers: { Authorization: secret }, data: { event } });
+  expect((await webhook("salah")).status()).toBe(401);
+  expect((await webhook("playwright")).status()).toBe(200);
+
+  // Tombol export muncul sendiri setelah Pro aktif.
+  await expect(page.getByRole("link", { name: "Export CSV" })).toBeVisible({ timeout: 15_000 });
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export CSV" }).click();
+  expect((await download).suggestedFilename()).toMatch(/^lakubos-.*\.csv$/);
+
+  await page.getByRole("link", { name: "Ringkasan" }).click();
+  await page.route("**/live/**", (route) => route.abort());
+  await expect(page.getByRole("status")).toContainText("Koneksi putus", { timeout: 15_000 });
+  await expect(page.getByText("Rp45.000", { exact: true })).toBeVisible();
+  await page.unroute("**/live/**");
+
+  // Sesi habis di tengah jalan: kembali ke halaman login, bukan diam dengan data lama.
+  await page.context().clearCookies();
+  await expect(page).toHaveURL(/\/login$/, { timeout: 20_000 });
+});

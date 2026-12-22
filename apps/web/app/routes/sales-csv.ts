@@ -1,0 +1,21 @@
+import { PLAN_LIMITS } from "@lakubos/core";
+import { requireStore } from "~/lib/auth.server";
+import { getDb } from "~/lib/db.server";
+import { listSales, parseDay, salesCsv, storeToday } from "~/lib/reports.server";
+import { getEntitlement } from "~/lib/subscription.server";
+import type { Route } from "./+types/sales-csv";
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const store = await requireStore(request);
+  const db = getDb();
+  if (!PLAN_LIMITS[getEntitlement(db, store.id).plan].exportReports) {
+    throw new Response("Export laporan cuma ada di Lakubos Pro", { status: 403 });
+  }
+  const day = parseDay(new URL(request.url).searchParams.get("day"), storeToday(store));
+  return new Response(salesCsv(listSales(db, store, day)), {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="lakubos-${day}.csv"`,
+    },
+  });
+}

@@ -1,0 +1,10 @@
+/* Satu-satunya sumber warna Lakubos. Dipakai Tailwind di web dan mobile. */
+@theme {
+  --color-ink: #1c1b1a;
+  --color-muted: #66615a;
+  --color-line: #e2ddd4;
+  --color-paper: #f7f5f0;
+  --color-surface: #ffffff;
+  --color-laku: #ffc21a;
+  --color-danger: #b3261e;
+}

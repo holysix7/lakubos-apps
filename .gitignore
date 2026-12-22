@@ -1,0 +1,22 @@
+node_modules/
+.turbo/
+.expo/
+.react-router/
+build/
+dist/
+*.tsbuildinfo
+expo-env.d.ts
+.env
+.env.local
+*.db
+*.db-shm
+*.db-wal
+# hasil prebuild Expo
+apps/mobile/android/
+apps/mobile/ios/
+.DS_Store
+data/
+# hasil tes Playwright
+dist-web/
+test-results/
+playwright-report/

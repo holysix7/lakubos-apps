@@ -1,0 +1,7 @@
+@import "tailwindcss";
+@import "uniwind";
+@import "@lakubos/design/theme.css";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans";
+}
