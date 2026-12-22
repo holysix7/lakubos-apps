@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { createCookieSessionStorage, redirect } from "react-router";
+import { createContext, createCookieSessionStorage, type MiddlewareFunction, redirect } from "react-router";
 import { type Db, getDb, tx } from "./db.server";
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -118,17 +118,28 @@ export async function endSession(request: Request) {
   return redirect("/login", { headers: { "Set-Cookie": await storage.destroySession(session) } });
 }
 
-export async function requireStore(request: Request): Promise<Store> {
+async function findStore(request: Request): Promise<Store | undefined> {
   const session = await sessionStorage().getSession(request.headers.get("Cookie"));
-  const store = getDb()
+  return getDb()
     .prepare(
       `SELECT s.id, s.name, s.utc_offset_minutes FROM owners o
        JOIN stores s ON s.id = o.store_id WHERE o.id = ?`,
     )
     .get(session.get("ownerId") ?? "") as Store | undefined;
-  if (!store) throw redirect("/login");
-  return store;
 }
+
+/** Toko milik owner yang login. Sengaja tanpa nilai awal: dibaca di luar grup protected langsung error. */
+export const storeContext = createContext<Store>();
+
+export const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }) => {
+  const store = await findStore(request);
+  if (!store) throw redirect("/login");
+  context.set(storeContext, store);
+};
+
+export const guestMiddleware: MiddlewareFunction<Response> = async ({ request }) => {
+  if (await findStore(request)) throw redirect("/dashboard");
+};
 
 // ---------- HP kasir (API) ----------
 

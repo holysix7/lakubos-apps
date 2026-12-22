@@ -2,7 +2,7 @@ import type { Plan } from "@lakubos/core";
 import type { ReactNode } from "react";
 import { SiteHeader } from "../organisms/site-header";
 
-export function DashboardTemplate({
+export function ProtectedTemplate({
   storeName,
   plan,
   children,

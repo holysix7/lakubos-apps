@@ -60,10 +60,22 @@ Kedua app memakai susunan yang sama di folder `components`:
 | `atoms`     | Elemen terkecil, tidak tahu soal bisnis      | `Button`, `Text`, `Icon`                     |
 | `molecules` | Gabungan beberapa atom                       | `Field`, `ProductTile`, `PinPad`             |
 | `organisms` | Bagian layar yang membaca atau mengubah data | `CheckoutForm`, `SalesTable`                 |
-| `templates` | Kerangka layar tanpa isi                     | `ScreenTemplate`, `DashboardTemplate`        |
+| `templates` | Kerangka layar tanpa isi                     | `ScreenTemplate`, `ProtectedTemplate`        |
 | pages       | File route                                   | `apps/mobile/src/app`, `apps/web/app/routes` |
 
 Import cuma boleh ke lapisan yang lebih rendah. Pengecualiannya: organism yang satu layar penuh boleh memakai template.
+
+## Grup route di web
+
+Grup diatur di `apps/web/app/routes.ts` dan tidak mengubah URL.
+
+| Grup               | Aturan                                                          |
+| ------------------ | --------------------------------------------------------------- |
+| `routes/public`    | Login dan daftar. Yang sudah login dialihkan ke `/dashboard`    |
+| `routes/protected` | Wajib login. Data toko diambil dari `context.get(storeContext)` |
+| `routes/api`       | Dipanggil HP kasir dan RevenueCat. Tiap route mengecek aksesnya |
+
+Halaman di `protected` harus punya `loader`, supaya sesi tetap dicek saat pindah halaman di browser.
 
 ## Data di web
 

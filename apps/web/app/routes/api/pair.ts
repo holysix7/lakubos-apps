@@ -1,7 +1,7 @@
 import { pairRequest } from "@lakubos/schema";
 import { pairDevice } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
-import type { Route } from "./+types/api.pair";
+import type { Route } from "./+types/pair";
 
 export async function action({ request }: Route.ActionArgs) {
   const body = pairRequest.safeParse(await request.json().catch(() => null));

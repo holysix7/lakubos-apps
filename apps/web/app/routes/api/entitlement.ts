@@ -1,7 +1,7 @@
 import { requireDevice } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
 import { getEntitlement } from "~/lib/subscription.server";
-import type { Route } from "./+types/api.entitlement";
+import type { Route } from "./+types/entitlement";
 
 export function loader({ request }: Route.LoaderArgs) {
   const db = getDb();

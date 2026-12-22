@@ -1,21 +1,38 @@
-import { index, layout, type RouteConfig, route } from "@react-router/dev/routes";
+import { index, layout, prefix, type RouteConfig, route } from "@react-router/dev/routes";
+
+/** Cuma buat yang belum login. Yang sudah login dialihkan ke /dashboard. */
+const publicRoutes = layout("routes/public/layout.tsx", [
+  route("login", "routes/public/login.tsx"),
+  route("register", "routes/public/register.tsx"),
+]);
+
+/** Wajib login. Route baru di sini otomatis ikut dijaga, termasuk yang tanpa tampilan. */
+const protectedRoutes = layout("routes/protected/layout.tsx", [
+  route("dashboard", "routes/protected/dashboard.tsx"),
+  route("sales", "routes/protected/sales.tsx"),
+  route("sales.csv", "routes/protected/sales-csv.ts"),
+  route("products", "routes/protected/products.tsx"),
+  route("devices", "routes/protected/devices.tsx"),
+  ...prefix("live", [
+    route("dashboard", "routes/protected/live.dashboard.ts"),
+    route("sales", "routes/protected/live.sales.ts"),
+  ]),
+]);
+
+/** Dipanggil HP kasir dan RevenueCat, bukan browser. Tiap route mengecek aksesnya sendiri. */
+const apiRoutes = [
+  ...prefix("api", [
+    route("pair", "routes/api/pair.ts"),
+    route("sync", "routes/api/sync.ts"),
+    route("entitlement", "routes/api/entitlement.ts"),
+  ]),
+  route("webhooks/revenuecat", "routes/api/revenuecat-webhook.ts"),
+];
 
 export default [
   index("routes/home.ts"),
-  route("login", "routes/login.tsx"),
-  route("register", "routes/register.tsx"),
   route("logout", "routes/logout.ts"),
-  layout("routes/dashboard-layout.tsx", [
-    route("dashboard", "routes/dashboard.tsx"),
-    route("sales", "routes/sales.tsx"),
-    route("products", "routes/products.tsx"),
-    route("devices", "routes/devices.tsx"),
-  ]),
-  route("live/dashboard", "routes/live.dashboard.ts"),
-  route("live/sales", "routes/live.sales.ts"),
-  route("sales.csv", "routes/sales-csv.ts"),
-  route("api/pair", "routes/api.pair.ts"),
-  route("api/sync", "routes/api.sync.ts"),
-  route("api/entitlement", "routes/api.entitlement.ts"),
-  route("webhooks/revenuecat", "routes/webhooks.revenuecat.ts"),
+  publicRoutes,
+  protectedRoutes,
+  ...apiRoutes,
 ] satisfies RouteConfig;

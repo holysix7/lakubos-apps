@@ -62,6 +62,26 @@ test("halaman toko butuh login", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("Email atau password salah");
 });
 
+test("semua route protected menolak yang belum login", async ({ request }) => {
+  const paths = [
+    "/dashboard",
+    "/sales",
+    "/products",
+    "/devices",
+    "/sales.csv",
+    "/live/dashboard",
+    "/live/sales",
+  ];
+  for (const path of paths) {
+    const res = await request.get(path, { maxRedirects: 0 });
+    expect(res.status(), path).toBe(302);
+    expect(res.headers().location, path).toBe("/login");
+  }
+  const action = await request.post("/devices", { maxRedirects: 0 });
+  expect(action.status()).toBe(302);
+  expect(action.headers().location).toBe("/login");
+});
+
 test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, request, baseURL }) => {
   test.setTimeout(90_000);
   await page.goto("/register");
@@ -70,6 +90,12 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
   await page.getByLabel(/^Password/).fill("rahasia-banget");
   await page.getByRole("button", { name: "Daftar" }).click();
   await expect(page.getByText("Belum ada HP kasir yang terhubung.")).toBeVisible();
+
+  // Yang sudah login tidak perlu melihat halaman public lagi.
+  for (const path of ["/login", "/register"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/dashboard$/);
+  }
 
   await page.getByRole("link", { name: "Hubungkan HP pertama" }).click();
   await page.getByRole("button", { name: "Buat kode untuk HP baru" }).click();

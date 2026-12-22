@@ -1,7 +1,6 @@
 import { Form, Link, useNavigation } from "react-router";
 import { Button } from "~/components/atoms/button";
 import { Field, FormError } from "~/components/molecules/field";
-import { AuthTemplate } from "~/components/templates/auth-template";
 import { loginOwner, startSession } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
 import type { Route } from "./+types/login";
@@ -23,7 +22,8 @@ export async function action({ request }: Route.ActionArgs) {
 export default function Login({ actionData }: Route.ComponentProps) {
   const busy = useNavigation().state !== "idle";
   return (
-    <AuthTemplate title="Masuk ke dashboard toko">
+    <>
+      <h1 className="text-muted">Masuk ke dashboard toko</h1>
       <Form method="post" className="grid gap-4">
         <Field label="Email" name="email" type="email" autoComplete="email" required />
         <Field label="Password" name="password" type="password" autoComplete="current-password" required />
@@ -36,6 +36,6 @@ export default function Login({ actionData }: Route.ComponentProps) {
           Daftar
         </Link>
       </p>
-    </AuthTemplate>
+    </>
   );
 }

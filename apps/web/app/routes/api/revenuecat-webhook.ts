@@ -1,7 +1,7 @@
 import { safeEqual } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
 import { applyRevenueCatEvent, revenueCatWebhook } from "~/lib/subscription.server";
-import type { Route } from "./+types/webhooks.revenuecat";
+import type { Route } from "./+types/revenuecat-webhook";
 
 export async function action({ request }: Route.ActionArgs) {
   const secret = process.env.REVENUECAT_WEBHOOK_SECRET;

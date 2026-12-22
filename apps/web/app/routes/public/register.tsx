@@ -2,7 +2,6 @@ import { Form, Link, useNavigation } from "react-router";
 import { z } from "zod";
 import { Button } from "~/components/atoms/button";
 import { Field, FormError, SelectField } from "~/components/molecules/field";
-import { AuthTemplate } from "~/components/templates/auth-template";
 import { registerOwner, startSession } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
 import type { Route } from "./+types/register";
@@ -27,7 +26,8 @@ export async function action({ request }: Route.ActionArgs) {
 export default function Register({ actionData }: Route.ComponentProps) {
   const busy = useNavigation().state !== "idle";
   return (
-    <AuthTemplate title="Daftarkan toko">
+    <>
+      <h1 className="text-muted">Daftarkan toko</h1>
       <Form method="post" className="grid gap-4">
         <Field label="Nama toko" name="storeName" autoComplete="organization" maxLength={80} required />
         <Field label="Email" name="email" type="email" autoComplete="email" required />
@@ -53,6 +53,6 @@ export default function Register({ actionData }: Route.ComponentProps) {
           Masuk
         </Link>
       </p>
-    </AuthTemplate>
+    </>
   );
 }

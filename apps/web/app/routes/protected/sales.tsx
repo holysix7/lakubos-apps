@@ -1,6 +1,6 @@
 import { HydrationBoundary } from "@tanstack/react-query";
 import { SalesOverview } from "~/components/organisms/sales-overview";
-import { requireStore } from "~/lib/auth.server";
+import { storeContext } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
 import { loadSales } from "~/lib/live.server";
 import { salesQuery } from "~/lib/live-queries";
@@ -9,8 +9,8 @@ import type { Route } from "./+types/sales";
 
 export const meta: Route.MetaFunction = () => [{ title: "Transaksi | Lakubos" }];
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const store = await requireStore(request);
+export function loader({ request, context }: Route.LoaderArgs) {
+  const store = context.get(storeContext);
   const data = loadSales(getDb(), store, new URL(request.url).searchParams.get("day"));
   const state = dehydrateData(salesQuery(store.id, data.day).queryKey, data);
   return { storeId: store.id, day: data.day, state };

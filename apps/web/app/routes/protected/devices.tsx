@@ -3,22 +3,22 @@ import { Button } from "~/components/atoms/button";
 import { PageTitle } from "~/components/atoms/heading";
 import { Panel } from "~/components/atoms/panel";
 import { type Device, DeviceList } from "~/components/organisms/device-list";
-import { createPairingCode, requireStore } from "~/lib/auth.server";
+import { createPairingCode, storeContext } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
 import type { Route } from "./+types/devices";
 
 export const meta: Route.MetaFunction = () => [{ title: "HP kasir | Lakubos" }];
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const store = await requireStore(request);
+export function loader({ context }: Route.LoaderArgs) {
+  const store = context.get(storeContext);
   const devices = getDb()
     .prepare("SELECT id, name, last_seen_at FROM devices WHERE store_id = ? ORDER BY created_at")
     .all(store.id) as unknown as Device[];
   return { offset: store.utc_offset_minutes, devices: devices.map((d) => ({ ...d })) };
 }
 
-export async function action({ request }: Route.ActionArgs) {
-  const store = await requireStore(request);
+export async function action({ request, context }: Route.ActionArgs) {
+  const store = context.get(storeContext);
   const form = await request.formData();
   if (form.get("intent") === "remove") {
     getDb()

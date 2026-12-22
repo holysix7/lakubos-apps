@@ -1,12 +1,12 @@
 import { PLAN_LIMITS } from "@lakubos/core";
-import { requireStore } from "~/lib/auth.server";
+import { storeContext } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
 import { listSales, parseDay, salesCsv, storeToday } from "~/lib/reports.server";
 import { getEntitlement } from "~/lib/subscription.server";
 import type { Route } from "./+types/sales-csv";
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const store = await requireStore(request);
+export function loader({ request, context }: Route.LoaderArgs) {
+  const store = context.get(storeContext);
   const db = getDb();
   if (!PLAN_LIMITS[getEntitlement(db, store.id).plan].exportReports) {
     throw new Response("Export laporan cuma ada di Lakubos Pro", { status: 403 });
