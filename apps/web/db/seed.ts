@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { SyncEvent, SyncEventInput } from "@lakubos/schema";
 import { eq, inArray } from "drizzle-orm";
-import { createPairingCode, pairDevice, registerOwner } from "~/lib/auth.server";
+import { registerOwner } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
-import { devices, owners, stores } from "~/lib/schema.server";
+import { owners, stores } from "~/lib/schema.server";
+import { addStaff, changeStaffPin } from "~/lib/staff.server";
 import { applyRevenueCatEvent } from "~/lib/subscription.server";
 import { applyEvents } from "~/lib/sync.server";
 
@@ -19,6 +20,8 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(host) || process.env.NODE_ENV 
 }
 
 const PASSWORD = "warung-demo";
+const OWNER_PIN = "123456";
+const CASHIER_PIN = "222222";
 const DAYS = 7;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -166,12 +169,23 @@ await db
   );
 
 for (const demo of DEMO_STORES) {
-  const ownerId = await registerOwner(db, { ...demo, password: PASSWORD });
-  const [owner] = await db.select({ storeId: owners.storeId }).from(owners).where(eq(owners.id, ownerId!));
-  const storeId = owner!.storeId;
-  await pairDevice(db, await createPairingCode(db, storeId), "HP kasir demo");
-  const [device] = await db.select().from(devices).where(eq(devices.storeId, storeId));
-  const { results } = await applyEvents(db, device!, demoEvents(demo, now));
+  const ownerId = await registerOwner(db, {
+    ...demo,
+    ownerName: "Owner Demo",
+    password: PASSWORD,
+    pin: OWNER_PIN,
+  });
+  const [store] = await db
+    .select({ id: stores.id, code: stores.code })
+    .from(owners)
+    .innerJoin(stores, eq(stores.id, owners.storeId))
+    .where(eq(owners.id, ownerId!));
+  const { id: storeId, code } = store!;
+  const username = demo.cashier.toLowerCase();
+  const cashier = await addStaff(db, storeId, { name: demo.cashier, username, role: "CASHIER" });
+  await changeStaffPin(db, storeId, cashier.id, cashier.pin, CASHIER_PIN);
+  // Tidak ada HP yang didaftarkan, supaya bisa langsung dicoba dari HP mana pun.
+  const { results } = await applyEvents(db, { id: randomUUID(), storeId }, demoEvents(demo, now));
   const rejected = results.find((result) => result.status !== "ACCEPTED");
   if (rejected) throw new Error(`Data contoh ditolak: ${rejected.reason}`);
   if (demo.pro) {
@@ -184,7 +198,9 @@ for (const demo of DEMO_STORES) {
       expiration_at_ms: now + 365 * DAY_MS,
     });
   }
-  console.log(`${demo.storeName} (${demo.pro ? "Pro" : "Free"}): ${demo.email}, ${results.length} event`);
+  console.log(
+    `${demo.storeName} (${demo.pro ? "Pro" : "Free"}): ${demo.email}, kode ${code}, kasir ${username}`,
+  );
 }
-console.log("Seeder selesai. Password-nya ada di db/seed.ts.");
+console.log("Seeder selesai. Password dan PIN ada di db/seed.ts.");
 process.exit(0);

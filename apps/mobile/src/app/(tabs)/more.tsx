@@ -1,5 +1,6 @@
 import { can, ROLE_LABEL } from "@lakubos/core";
 import { router } from "expo-router";
+import { Linking } from "react-native";
 import { Button } from "../../components/atoms/button";
 import { Card } from "../../components/atoms/card";
 import { Text } from "../../components/atoms/text";
@@ -12,9 +13,10 @@ import { useAppMutation } from "../../hooks/use-app-mutation";
 import { useLocalQuery } from "../../hooks/use-local-query";
 import { timeText } from "../../lib/dates";
 import { useApp } from "../../providers/app-provider";
+import { webUrl } from "../../services/api";
 
 export default function More() {
-  const { ctx, user, plan, setUser } = useApp();
+  const { ctx, user, plan, storeName, storeCode, signOut } = useApp();
   const { data: shift } = useLocalQuery(["shift"], (c) => currentShift(c));
   const { data: voice } = useLocalQuery(["voice"], async (c) => (await getSetting(c, "voice")) !== "off");
   const setVoice = useAppMutation((on: boolean) => setSetting(ctx, "voice", on ? "on" : "off"));
@@ -24,6 +26,9 @@ export default function More() {
     <ScreenTemplate>
       <Text tone="muted">
         {user.name}, {ROLE_LABEL[user.role]}
+      </Text>
+      <Text tone="muted">
+        {storeName}, kode {storeCode}
       </Text>
       {shift && (
         <Card>
@@ -37,13 +42,13 @@ export default function More() {
           <ListRow
             icon="users"
             title="Pengguna"
-            note="Tambah kasir dan admin"
-            onPress={() => router.push("/users")}
+            note="Tambah kasir dan reset PIN lewat web"
+            onPress={() => void Linking.openURL(`${webUrl}/staff`)}
           />
           <ListRow
             icon="sync"
-            title="Sync ke web"
-            note="Lihat laporan toko dari browser"
+            title="Status sync"
+            note="Data dikirim otomatis ke dashboard web"
             onPress={() => router.push("/sync")}
           />
           <ListRow
@@ -62,7 +67,7 @@ export default function More() {
           right={<Toggle label="Suara Laku, Bos!" value={voice ?? true} onChange={setVoice.run} />}
         />
       </Card>
-      <Button title="Ganti pengguna" kind="quiet" icon="logout" onPress={() => setUser(null)} />
+      <Button title="Ganti pengguna" kind="quiet" icon="logout" onPress={signOut} />
     </ScreenTemplate>
   );
 }

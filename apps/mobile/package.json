@@ -56,7 +56,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "doctor": "expo-doctor",
-    "test:e2e": "expo export --platform web --output-dir dist-web && playwright test"
+    "test:e2e": "EXPO_PUBLIC_API_URL=http://localhost:3777 expo export --clear --platform web --output-dir dist-web && playwright test"
   },
   "private": true
 }

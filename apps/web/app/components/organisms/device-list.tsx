@@ -34,9 +34,8 @@ export function DeviceList({ devices, offset }: { devices: Array<Device>; offset
               </span>
             </span>
             <Form method="post">
-              <input type="hidden" name="intent" value="remove" />
               <input type="hidden" name="id" value={device.id} />
-              <Button kind="danger">Putuskan</Button>
+              <Button kind="danger">Keluarkan</Button>
             </Form>
           </li>
         ))}

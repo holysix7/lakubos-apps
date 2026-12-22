@@ -1,3 +1,4 @@
+import { pin } from "@lakubos/schema";
 import { Form, Link, useNavigation } from "react-router";
 import { z } from "zod";
 import { Button } from "~/components/atoms/button";
@@ -10,8 +11,10 @@ export const meta: Route.MetaFunction = () => [{ title: "Daftar | Lakubos" }];
 
 const input = z.object({
   storeName: z.string().trim().min(1, "Nama toko wajib diisi").max(80),
+  ownerName: z.string().trim().min(1, "Nama kamu wajib diisi").max(80),
   email: z.email("Email tidak valid"),
   password: z.string().min(10, "Password minimal 10 karakter").max(200),
+  pin,
   utcOffsetMinutes: z.coerce.number().pipe(z.union([z.literal(420), z.literal(480), z.literal(540)])),
 });
 
@@ -30,6 +33,7 @@ export default function Register({ actionData }: Route.ComponentProps) {
       <h1 className="text-muted">Daftarkan toko</h1>
       <Form method="post" className="grid gap-4">
         <Field label="Nama toko" name="storeName" autoComplete="organization" maxLength={80} required />
+        <Field label="Nama kamu" name="ownerName" autoComplete="name" maxLength={80} required />
         <Field label="Email" name="email" type="email" autoComplete="email" required />
         <Field
           label="Password (minimal 10 karakter)"
@@ -37,6 +41,17 @@ export default function Register({ actionData }: Route.ComponentProps) {
           type="password"
           autoComplete="new-password"
           minLength={10}
+          required
+        />
+        <Field
+          label="PIN 6 angka buat masuk di HP"
+          name="pin"
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          title="6 angka"
           required
         />
         <SelectField label="Zona waktu" name="utcOffsetMinutes" defaultValue="420">

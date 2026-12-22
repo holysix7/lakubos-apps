@@ -4,8 +4,9 @@ import { AppState } from "react-native";
 import type { Ctx } from "../data/context";
 import type { Product } from "../data/products";
 import { getPlan, getSetting } from "../data/settings";
-import type { User } from "../data/users";
+import { listUsers, type User } from "../data/users";
 import { queryClient } from "../lib/query-client";
+import type { SignedIn } from "../services/auth";
 import { getCtx } from "../services/runtime";
 import { syncNow } from "../services/sync";
 
@@ -17,9 +18,16 @@ export interface CartLine {
 interface AppContextValue {
   ctx: Ctx;
   storeName: string | null;
+  /** Kode warung terakhir di HP ini, buat mengisi form login. */
+  storeCode: string | null;
+  /** false = belum pernah login ke warung, atau HP sudah dikeluarkan. */
+  connected: boolean;
   plan: Plan;
   user: User | null;
-  setUser(user: User | null): void;
+  /** Terisi selama orang yang login masih harus mengganti PIN sementaranya. */
+  temporaryPin: { user: User; pin: string } | null;
+  finishSignIn(result: SignedIn, pin: string): void;
+  signOut(): void;
   /** Baca ulang nama toko dan paket setelah ada perubahan. */
   refresh(): Promise<void>;
   /** Sync di belakang layar. Gagal tidak apa-apa, nanti dicoba lagi. */
@@ -39,21 +47,38 @@ export function useApp(): AppContextValue {
   return value;
 }
 
+type StoreState = Pick<AppContextValue, "storeName" | "storeCode" | "connected" | "plan"> & {
+  users: Array<User>;
+};
+
 const SYNC_EVERY_MS = 60_000;
 
 export function AppProvider({ children, onReady }: { children: ReactNode; onReady: () => void }) {
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const [failure, setFailure] = useState<Error | null>(null);
-  const [store, setStore] = useState<{ storeName: string | null; plan: Plan }>({
+  const [store, setStore] = useState<StoreState>({
     storeName: null,
+    storeCode: null,
+    connected: false,
     plan: "FREE",
+    users: [],
   });
-  const [user, setUserState] = useState<User | null>(null);
+  const [temporaryPin, setTemporaryPin] = useState<AppContextValue["temporaryPin"]>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  // Diambil dari daftar terbaru, jadi akun yang dinonaktifkan atau ganti peran langsung terasa setelah sync.
+  const user = store.users.find((u) => u.id === userId) ?? null;
   const [cart, setCart] = useState<Array<CartLine>>([]);
   const [saleId, setSaleId] = useState("");
 
   const load = useCallback(async (c: Ctx) => {
-    setStore({ storeName: await getSetting(c, "storeName"), plan: await getPlan(c) });
+    const storeName = await getSetting(c, "storeName");
+    setStore({
+      storeName,
+      storeCode: await getSetting(c, "storeCode"),
+      connected: storeName !== null && (await getSetting(c, "disconnected")) !== "1",
+      plan: await getPlan(c),
+      users: await listUsers(c),
+    });
   }, []);
 
   useEffect(() => {
@@ -70,8 +95,8 @@ export function AppProvider({ children, onReady }: { children: ReactNode; onRead
   const syncSoon = useCallback(() => {
     if (!ctx) return;
     syncNow(ctx)
-      .then(() => load(ctx))
       .catch(() => undefined)
+      .then(() => load(ctx))
       .finally(() => queryClient.invalidateQueries({ queryKey: ["sync"] }));
   }, [ctx, load]);
 
@@ -97,11 +122,21 @@ export function AppProvider({ children, onReady }: { children: ReactNode; onRead
     <Context.Provider
       value={{
         ctx,
-        ...store,
+        storeName: store.storeName,
+        storeCode: store.storeCode,
+        connected: store.connected,
+        plan: store.plan,
         user,
-        setUser(next) {
+        temporaryPin,
+        finishSignIn(result, pin) {
           clearCart();
-          setUserState(next);
+          setTemporaryPin(result.mustChangePin ? { user: result.user, pin } : null);
+          setUserId(result.mustChangePin ? null : result.user.id);
+        },
+        signOut() {
+          clearCart();
+          setTemporaryPin(null);
+          setUserId(null);
         },
         refresh: () => load(ctx),
         syncSoon,

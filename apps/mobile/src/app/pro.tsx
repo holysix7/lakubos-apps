@@ -30,7 +30,7 @@ export default function Pro() {
         <ListRow icon="download" title="Export laporan ke CSV" note="Dari dashboard web" />
         <ListRow icon="bill" title="Struk tanpa tulisan Lakubos" />
       </Card>
-      {plan === "FREE" && storeId !== undefined && <PlanOffers storeId={storeId} />}
+      {plan === "FREE" && storeId && <PlanOffers storeId={storeId} />}
     </ScreenTemplate>
   );
 }

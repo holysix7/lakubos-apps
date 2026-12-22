@@ -26,9 +26,9 @@ export default function RootLayout() {
 }
 
 function Navigator() {
-  const { storeName, user } = useApp();
+  const { connected, temporaryPin, user } = useApp();
   const { header, background } = useHeaderStyle();
-  const allowed = (permission: Permission) => user !== null && can(user.role, permission);
+  const allowed = (permission: Permission) => connected && user !== null && can(user.role, permission);
   return (
     <Stack
       screenOptions={{
@@ -37,13 +37,16 @@ function Navigator() {
         contentStyle: { backgroundColor: background },
       }}
     >
-      <Stack.Protected guard={storeName === null}>
-        <Stack.Screen name="setup" options={{ headerShown: false }} />
+      <Stack.Protected guard={!connected}>
+        <Stack.Screen name="activate" options={{ headerShown: false }} />
       </Stack.Protected>
-      <Stack.Protected guard={storeName !== null && user === null}>
+      <Stack.Protected guard={connected && user === null && temporaryPin === null}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
       </Stack.Protected>
-      <Stack.Protected guard={user !== null}>
+      <Stack.Protected guard={connected && user === null && temporaryPin !== null}>
+        <Stack.Screen name="new-pin" options={{ headerShown: false }} />
+      </Stack.Protected>
+      <Stack.Protected guard={connected && user !== null}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="checkout" options={{ title: "Bayar" }} />
         <Stack.Screen name="sale/[id]" options={{ title: "Transaksi" }} />
@@ -54,8 +57,7 @@ function Navigator() {
         <Stack.Screen name="product/[id]" options={{ title: "Produk" }} />
       </Stack.Protected>
       <Stack.Protected guard={allowed("user:manage")}>
-        <Stack.Screen name="users" options={{ title: "Pengguna" }} />
-        <Stack.Screen name="sync" options={{ title: "Sync ke web" }} />
+        <Stack.Screen name="sync" options={{ title: "Status sync" }} />
         <Stack.Screen name="pro" options={{ title: "Lakubos Pro" }} />
       </Stack.Protected>
     </Stack>

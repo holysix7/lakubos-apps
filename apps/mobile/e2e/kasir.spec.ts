@@ -15,14 +15,72 @@ async function enterPin(page: Page, pin: string) {
   for (const digit of pin) await button(page, digit).click();
 }
 
-async function setupStore(page: Page) {
+const STORE_ID = "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a01";
+const OWNER = { id: "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a02", username: "owner", name: "Fikri", role: "OWNER" };
+const SITI = { id: "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a03", username: "siti", name: "Siti", role: "CASHIER" };
+
+/** Pengganti server di tes ini. Server aslinya dites di apps/web. */
+async function fakeServer(page: Page) {
+  const server = {
+    online: true,
+    deviceRemoved: false,
+    usedElsewhere: false,
+    staff: [
+      { ...OWNER, pin: "123456", pinVersion: 1, active: true, mustChangePin: false },
+      { ...SITI, pin: "111111", pinVersion: 1, active: true, mustChangePin: true },
+    ],
+    synced: [] as Array<string>,
+  };
+  const snapshot = () => ({
+    store: { id: STORE_ID, name: "Toko Berkah", code: "BERKAH2718" },
+    staff: server.staff.map(({ pin, mustChangePin, ...member }) => member),
+    entitlement: { plan: "FREE", expiresAt: null },
+  });
+  await page.route("**/api/**", async (route) => {
+    if (!server.online) return route.abort();
+    const reply = (status: number, json: unknown) => route.fulfill({ status, json });
+    const path = new URL(route.request().url()).pathname;
+    const body = route.request().postDataJSON();
+    if (path === "/api/login") {
+      const member = server.staff.find((s) => s.username === body.username && s.pin === body.pin);
+      if (body.storeCode !== "BERKAH2718" || !member) return reply(401, { error: "Salah" });
+      if (server.usedElsewhere && !body.replaceDevice) {
+        return reply(409, { error: "Warung ini masih dipakai di HP lama.", code: "DEVICE_EXISTS" });
+      }
+      server.deviceRemoved = false;
+      const { id: staffId, mustChangePin } = member;
+      return reply(200, { token: "token", staffId, mustChangePin, snapshot: snapshot() });
+    }
+    if (server.deviceRemoved) return reply(401, { error: "HP ini belum terhubung" });
+    if (path === "/api/store") return reply(200, snapshot());
+    if (path === "/api/sync") {
+      server.synced.push(...body.events.map((event: { type: string }) => event.type));
+      const results = body.events.map((event: { id: string }) => ({ id: event.id, status: "ACCEPTED" }));
+      return reply(200, { results });
+    }
+    const member = server.staff.find((s) => s.id === body.staffId);
+    if (!member || member.pin !== (body.pin ?? body.currentPin)) return reply(403, { error: "PIN salah" });
+    if (path === "/api/pin/change") {
+      Object.assign(member, { pin: body.newPin, pinVersion: member.pinVersion + 1, mustChangePin: false });
+    }
+    return reply(200, { pinVersion: member.pinVersion, mustChangePin: member.mustChangePin });
+  });
+  return server;
+}
+
+async function fillLogin(page: Page, username: string, pin: string) {
+  await input(page, "Kode warung").fill("berkah2718");
+  await input(page, "Username").fill(username);
+  await input(page, "PIN 6 angka").fill(pin);
+  await button(page, "Masuk").click();
+}
+
+async function loginOwner(page: Page) {
+  const server = await fakeServer(page);
   await page.goto("/");
-  await input(page, "Nama toko").fill("Toko Berkah");
-  await input(page, "Nama kamu (owner)").fill("Fikri");
-  await input(page, "PIN 6 angka").fill("123456");
-  await input(page, "Ulangi PIN").fill("123456");
-  await button(page, "Buat toko").click();
+  await fillLogin(page, "owner", "123456");
   await expect(text(page, "Halo, Fikri")).toBeVisible();
+  return server;
 }
 
 async function addProduct(page: Page, product: { name: string; cost: string; price: string; stock: string }) {
@@ -36,17 +94,16 @@ async function addProduct(page: Page, product: { name: string; cost: string; pri
   await expect(button(page, new RegExp(`^${product.name}`))).toBeVisible();
 }
 
-test("form setup menunjukkan kesalahan di kolomnya", async ({ page }) => {
+test("form login menunjukkan kesalahan di kolomnya", async ({ page }) => {
+  await fakeServer(page);
   await page.goto("/");
-  await input(page, "Nama toko").fill("Toko Berkah");
-  await input(page, "PIN 6 angka").fill("12");
-  await button(page, "Buat toko").click();
-  await expect(text(page, "Nama owner wajib diisi")).toBeVisible();
+  await fillLogin(page, "x", "12");
+  await expect(text(page, /Username 3-20 karakter/)).toBeVisible();
   await expect(text(page, "PIN harus 6 angka")).toBeVisible();
 });
 
 test("satu hari jualan: buka shift, jualan, batalkan, laporan, tutup shift", async ({ page }) => {
-  await setupStore(page);
+  const server = await loginOwner(page);
   await input(page, "Modal kas awal (Rp)").fill("100000");
   await button(page, "Buka shift").click();
   await expect(text(page, /Belum ada produk/)).toBeVisible();
@@ -87,25 +144,66 @@ test("satu hari jualan: buka shift, jualan, batalkan, laporan, tutup shift", asy
   await button(page, "Tutup shift").click();
   await openTab(page, "Jualan");
   await expect(text(page, "Halo, Fikri")).toBeVisible();
+  // Semuanya terkirim sendiri, tanpa menekan tombol sync.
+  await expect.poll(() => server.synced).toContain("SHIFT_CLOSED");
+  expect(server.synced.filter((type) => type === "SALE_CREATED")).toHaveLength(2);
 });
 
-test("kasir tidak melihat menu owner, dan paket Free dibatasi satu kasir", async ({ page }) => {
-  await setupStore(page);
+test("kasir ganti PIN sementara, lalu bisa masuk tanpa internet", async ({ page }) => {
+  const server = await loginOwner(page);
   await openTab(page, "Lainnya");
-  await button(page, /^Pengguna/).click();
-  await input(page, "Nama").fill("Siti");
-  await input(page, "PIN 6 angka").fill("222222");
-  await button(page, "Tambah").click();
-  await expect(button(page, "Hapus Siti")).toBeVisible();
-
-  await page.goBack();
   await button(page, "Ganti pengguna").click();
   await button(page, /^Siti/).click();
-  await enterPin(page, "222222");
+  await enterPin(page, "111111");
+  await input(page, "PIN baru").fill("222222");
+  await input(page, "Ulangi PIN baru").fill("222222");
+  await button(page, "Simpan PIN").click();
   await expect(text(page, "Halo, Siti")).toBeVisible();
   await expect(page.getByRole("tab", { name: "Laporan" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Produk" })).toHaveCount(0);
   await openTab(page, "Lainnya");
   await expect(text(page, "Siti, Kasir")).toBeVisible();
   await expect(page.getByText("Lakubos Pro").filter({ visible: true })).toHaveCount(0);
+
+  server.online = false;
+  await page.reload();
+  await button(page, /^Siti/).click();
+  await enterPin(page, "222222");
+  await expect(text(page, "Halo, Siti")).toBeVisible();
+});
+
+test("pindah HP harus disetujui, dan HP yang dikeluarkan tidak kehilangan data", async ({ page }) => {
+  const server = await fakeServer(page);
+  server.usedElsewhere = true;
+  await page.goto("/");
+  await fillLogin(page, "owner", "123456");
+  await expect(text(page, "Warung ini masih dipakai di HP lama.")).toBeVisible();
+  await button(page, "Keluarkan HP lama dan masuk di sini").click();
+  await expect(text(page, "Halo, Fikri")).toBeVisible();
+
+  server.deviceRemoved = true;
+  await input(page, "Modal kas awal (Rp)").fill("50000");
+  await button(page, "Buka shift").click();
+  await expect(text(page, /HP ini sudah dikeluarkan dari Toko Berkah/)).toBeVisible();
+  await expect(text(page, /Ada 1 data di HP ini yang belum terkirim/)).toBeVisible();
+  expect(server.synced).toEqual([]);
+
+  server.usedElsewhere = false;
+  await fillLogin(page, "owner", "123456");
+  await expect(text(page, /Belum ada produk/)).toBeVisible();
+  await expect.poll(() => server.synced).toEqual(["SHIFT_OPENED"]);
+});
+
+test("akun yang dinonaktifkan owner langsung keluar setelah sync", async ({ page }) => {
+  const server = await loginOwner(page);
+  server.staff[1]!.mustChangePin = false;
+  await openTab(page, "Lainnya");
+  await button(page, "Ganti pengguna").click();
+  await button(page, /^Siti/).click();
+  await enterPin(page, "111111");
+  await expect(text(page, "Halo, Siti")).toBeVisible();
+  server.staff[1]!.active = false;
+  await button(page, "Buka shift").click();
+  await expect(text(page, "Siapa yang jaga?")).toBeVisible();
+  await expect(button(page, /^Siti/)).toHaveCount(0);
 });

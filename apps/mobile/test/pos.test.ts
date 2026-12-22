@@ -1,4 +1,4 @@
-import { type SyncEvent, syncEvent } from "@lakubos/schema";
+import { type StoreSnapshot, type SyncEvent, syncEvent } from "@lakubos/schema";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Ctx } from "../src/data/context";
 import { migrate } from "../src/data/migrations";
@@ -7,7 +7,15 @@ import { countStock, getProduct, listProducts, saveProduct } from "../src/data/p
 import { createSale, dailyReport, getSale, voidSale } from "../src/data/sales";
 import { getPlan, savePurchasedEntitlement, saveServerEntitlement } from "../src/data/settings";
 import { closeShift, moveCash, openShift } from "../src/data/shifts";
-import { addUser, listUsers, setupStore, type User, verifyPin } from "../src/data/users";
+import {
+  applySnapshot,
+  findUser,
+  hasLocalPin,
+  listUsers,
+  savePin,
+  type User,
+  verifyPin,
+} from "../src/data/users";
 import { testCtx } from "./helpers";
 
 let clock: { now: Date };
@@ -15,13 +23,24 @@ let ctx: Ctx;
 let owner: User;
 let cashier: User;
 let kopi: string;
+let snapshot: StoreSnapshot;
 
 beforeEach(async () => {
   clock = { now: new Date(2026, 11, 22, 10, 0) };
   ctx = await testCtx(clock);
-  owner = await setupStore(ctx, { storeName: "Toko", ownerName: "Bos", pin: "123456" });
-  await addUser(ctx, owner, { name: "Siti", role: "CASHIER", pin: "222222" });
-  cashier = (await listUsers(ctx)).find((u) => u.role === "CASHIER")!;
+  const member = { active: true, pinVersion: 1 };
+  snapshot = {
+    store: { id: ctx.uuid(), name: "Toko", code: "TOKO1234" },
+    staff: [
+      { ...member, id: ctx.uuid(), username: "owner", name: "Bos", role: "OWNER" },
+      { ...member, id: ctx.uuid(), username: "siti", name: "Siti", role: "CASHIER" },
+    ],
+    entitlement: { plan: "FREE", expiresAt: null },
+  };
+  await applySnapshot(ctx, snapshot);
+  owner = (await findUser(ctx, snapshot.staff[0]!.id))!;
+  cashier = (await findUser(ctx, snapshot.staff[1]!.id))!;
+  await savePin(ctx, owner.id, "123456", 1);
   kopi = await saveProduct(ctx, owner.id, {
     sku: "899",
     name: "Kopi",
@@ -132,18 +151,35 @@ describe("akses dan paket", () => {
     clock.now = new Date(clock.now.getTime() + 31_000);
     expect((await verifyPin(ctx, owner.id, "123456")).name).toBe("Bos");
   });
-  it("batas Free, lalu kebuka di Pro dan tetap jalan saat offline", async () => {
-    const second = () => addUser(ctx, owner, { name: "Budi", role: "CASHIER", pin: "333333" });
-    await expect(second()).rejects.toThrow("Paket Free");
+  it("Pro langsung aktif setelah bayar dan tetap jalan saat offline", async () => {
     const expiresAt = clock.now.getTime() + 1000;
     await savePurchasedEntitlement(ctx, { plan: "PRO", expiresAt });
     await saveServerEntitlement(ctx, { plan: "FREE", expiresAt: null }); // webhook belum sampai
     expect(await getPlan(ctx)).toBe("PRO");
-    await second();
     clock.now = new Date(expiresAt + 86_400_000);
     expect(await getPlan(ctx)).toBe("PRO");
     clock.now = new Date(expiresAt + 4 * 86_400_000);
     expect(await getPlan(ctx)).toBe("FREE");
+  });
+  it("PIN tetap berlaku offline sampai diganti di server", async () => {
+    await applySnapshot(ctx, snapshot);
+    expect((await verifyPin(ctx, owner.id, "123456")).name).toBe("Bos");
+    snapshot.staff[0]!.pinVersion = 2;
+    await applySnapshot(ctx, snapshot);
+    expect(await hasLocalPin(ctx, owner.id)).toBe(false);
+    await expect(verifyPin(ctx, owner.id, "123456")).rejects.toThrow("PIN salah");
+    // Percobaan salah tadi tidak boleh terbawa ke tes lain.
+    await savePin(ctx, owner.id, "654321", 2);
+    await verifyPin(ctx, owner.id, "654321");
+  });
+  it("kasir yang dinonaktifkan tidak bisa jualan, tapi transaksinya tetap ada", async () => {
+    await openShift(ctx, cashier.id, 0);
+    const id = await sell(1);
+    snapshot.staff[1]!.active = false;
+    await applySnapshot(ctx, snapshot);
+    await expect(sell(1)).rejects.toThrow("akses");
+    expect(await listUsers(ctx)).toHaveLength(1);
+    expect((await getSale(ctx, id))?.cashier).toBe("Siti");
   });
   it("pencarian memperlakukan % sebagai huruf biasa, SKU tidak boleh dobel", async () => {
     expect(await listProducts(ctx, "%")).toHaveLength(0);

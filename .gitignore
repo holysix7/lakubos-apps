@@ -19,3 +19,4 @@ apps/mobile/ios/
 dist-web/
 test-results/
 playwright-report/
+REQUIREMENT.md

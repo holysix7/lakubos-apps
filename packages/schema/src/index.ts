@@ -105,19 +105,65 @@ export const syncResponse = z.object({
 });
 export type SyncResponse = z.infer<typeof syncResponse>;
 
-export const pairRequest = z.object({
-  code: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(/^[A-Z0-9]{8}$/),
-  deviceName: text(80),
-});
-export const pairResponse = z.object({ token: z.string(), storeId: id, storeName: z.string() });
-export type PairResponse = z.infer<typeof pairResponse>;
+export const staffRole = z.enum(["OWNER", "ADMIN", "CASHIER"]);
+export const pin = z.string().regex(/^\d{6}$/, "PIN harus 6 angka");
+export const username = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9._]{3,20}$/, "Username 3-20 karakter: huruf, angka, titik, atau garis bawah");
+export const storeCode = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9]{4,14}$/, "Kode warung tidak valid");
 
-export const entitlementResponse = z.object({
-  plan: z.enum(["FREE", "PRO"]),
-  expiresAt: z.number().nullable(),
+/** Akun yang boleh masuk di HP. Hash PIN tidak pernah ikut dikirim. */
+export const staffMember = z.object({
+  id,
+  username: z.string(),
+  name: z.string(),
+  role: staffRole,
+  active: z.boolean(),
+  /** Naik tiap PIN diganti. Kalau beda dengan yang di HP, PIN lama di HP tidak berlaku lagi. */
+  pinVersion: z.number().int(),
 });
-export type EntitlementResponse = z.infer<typeof entitlementResponse>;
+export type StaffMember = z.infer<typeof staffMember>;
+
+/** Data yang turun dari server ke HP tiap sync. */
+export const storeSnapshot = z.object({
+  store: z.object({ id, name: z.string(), code: z.string() }),
+  staff: z.array(staffMember),
+  entitlement: z.object({ plan: z.enum(["FREE", "PRO"]), expiresAt: z.number().nullable() }),
+});
+export type StoreSnapshot = z.infer<typeof storeSnapshot>;
+
+export const loginRequest = z.object({
+  storeCode,
+  username,
+  pin,
+  deviceName: text(80),
+  /** Warung yang datanya sudah ada di HP ini, supaya data dua warung tidak tercampur. */
+  knownStoreId: id.nullable(),
+  /** true = pengguna setuju mengeluarkan HP yang lama. */
+  replaceDevice: z.boolean(),
+});
+export type LoginRequest = z.input<typeof loginRequest>;
+export const loginResponse = z.object({
+  token: z.string(),
+  staffId: id,
+  mustChangePin: z.boolean(),
+  snapshot: storeSnapshot,
+});
+export type LoginResponse = z.infer<typeof loginResponse>;
+
+export const verifyPinRequest = z.object({ staffId: id, pin });
+export const verifyPinResponse = z.object({ mustChangePin: z.boolean(), pinVersion: z.number().int() });
+export type VerifyPinResponse = z.infer<typeof verifyPinResponse>;
+
+export const changePinRequest = z.object({ staffId: id, currentPin: pin, newPin: pin });
+export const changePinResponse = z.object({ pinVersion: z.number().int() });
+export type ChangePinResponse = z.infer<typeof changePinResponse>;
+
+/** Kode error yang ditangani khusus oleh app. */
+export type ApiErrorCode = "DEVICE_EXISTS";

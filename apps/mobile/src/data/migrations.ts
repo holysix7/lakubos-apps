@@ -43,6 +43,14 @@ const MIGRATIONS: Array<Array<string>> = [
         CHECK (status IN ('PENDING','SENT','REJECTED')), error TEXT)`,
     `CREATE INDEX outbox_pending ON outbox (status, seq)`,
   ],
+  // Akun pindah ke server. Pengguna lama cuma disimpan sebagai nama di transaksi lama,
+  // dan HP harus login ke warungnya sekali lagi.
+  [
+    `ALTER TABLE users ADD COLUMN username TEXT NOT NULL DEFAULT ''`,
+    `ALTER TABLE users ADD COLUMN pin_version INTEGER NOT NULL DEFAULT 0`,
+    `UPDATE users SET active = 0, pin_hash = ''`,
+    `DELETE FROM settings WHERE key = 'storeName'`,
+  ],
 ];
 
 export async function migrate(ctx: Ctx): Promise<void> {

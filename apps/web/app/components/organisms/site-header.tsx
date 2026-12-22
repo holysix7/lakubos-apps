@@ -6,6 +6,7 @@ const LINKS: Array<{ to: string; label: string; icon: IconName }> = [
   { to: "/dashboard", label: "Ringkasan", icon: "chart" },
   { to: "/sales", label: "Transaksi", icon: "bill" },
   { to: "/products", label: "Produk", icon: "product" },
+  { to: "/staff", label: "Pengguna", icon: "users" },
   { to: "/devices", label: "HP kasir", icon: "phone" },
 ];
 

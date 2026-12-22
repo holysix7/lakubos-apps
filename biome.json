@@ -6,6 +6,7 @@
       "!**/*.generated.json",
       "!**/uniwind-types.d.ts",
       "!apps/web/db/migrations",
+      "!**/expo-env.d.ts",
       "!**/build",
       "!**/dist-web",
       "!**/.react-router",

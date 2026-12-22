@@ -12,6 +12,7 @@ const protectedRoutes = layout("routes/protected/layout.tsx", [
   route("sales", "routes/protected/sales.tsx"),
   route("sales.csv", "routes/protected/sales-csv.ts"),
   route("products", "routes/protected/products.tsx"),
+  route("staff", "routes/protected/staff.tsx"),
   route("devices", "routes/protected/devices.tsx"),
   ...prefix("live", [
     route("dashboard", "routes/protected/live.dashboard.ts"),
@@ -22,9 +23,11 @@ const protectedRoutes = layout("routes/protected/layout.tsx", [
 /** Dipanggil HP kasir dan RevenueCat, bukan browser. Tiap route mengecek aksesnya sendiri. */
 const apiRoutes = [
   ...prefix("api", [
-    route("pair", "routes/api/pair.ts"),
+    route("login", "routes/api/login.ts"),
+    route("store", "routes/api/store.ts"),
+    route("pin/verify", "routes/api/pin-verify.ts"),
+    route("pin/change", "routes/api/pin-change.ts"),
     route("sync", "routes/api/sync.ts"),
-    route("entitlement", "routes/api/entitlement.ts"),
   ]),
   route("webhooks/revenuecat", "routes/api/revenuecat-webhook.ts"),
 ];

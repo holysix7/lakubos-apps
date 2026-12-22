@@ -3,10 +3,19 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createPairingCode, loginOwner, pairDevice, registerOwner, type Store } from "~/lib/auth.server";
+import { loginOwner, registerOwner, type Store } from "~/lib/auth.server";
 import type { Db } from "~/lib/db.server";
 import { dailySummary, listProducts, listSales, parseDay, salesCsv } from "~/lib/reports.server";
-import { stores, webhookEvents } from "~/lib/schema.server";
+import { devices, stores, webhookEvents } from "~/lib/schema.server";
+import {
+  addStaff,
+  changeStaffPin,
+  listStaff,
+  loginStaff,
+  resetStaffPin,
+  setStaffActive,
+  verifyStaffPin,
+} from "~/lib/staff.server";
 import { applyRevenueCatEvent, getEntitlement } from "~/lib/subscription.server";
 import { applyEvents } from "~/lib/sync.server";
 
@@ -26,8 +35,10 @@ beforeEach(async () => {
   await db.delete(webhookEvents);
   await registerOwner(db, {
     storeName: "Toko A",
+    ownerName: "Bos",
     email: "A@x.id",
     password: "rahasia-banget",
+    pin: "123456",
     utcOffsetMinutes: 420,
   });
   store = (await db.select().from(stores))[0]!;
@@ -59,18 +70,97 @@ describe("akun", () => {
     expect(await loginOwner(db, "a@X.id", "rahasia-banget")).toBeTypeOf("string");
     expect(await loginOwner(db, "a@x.id", "salah")).toBeNull();
     expect(
-      await registerOwner(db, { storeName: "B", email: "a@x.id", password: "x", utcOffsetMinutes: 420 }),
+      await registerOwner(db, {
+        storeName: "B",
+        ownerName: "B",
+        email: "a@x.id",
+        password: "x",
+        pin: "123456",
+        utcOffsetMinutes: 420,
+      }),
     ).toBeNull();
   });
   it("kunci login setelah 10 kali gagal", async () => {
     for (let i = 0; i < 10; i++) await loginOwner(db, "kunci@x.id", "salah");
     expect(await loginOwner(db, "kunci@x.id", "salah")).toBe("LOCKED");
   });
-  it("kode HP sekali pakai dan bisa kedaluwarsa", async () => {
-    const code = await createPairingCode(db, store.id);
-    expect((await pairDevice(db, code, "HP 1"))?.storeId).toBe(store.id);
-    expect(await pairDevice(db, code, "HP 2")).toBeNull();
-    expect(await pairDevice(db, await createPairingCode(db, store.id, 0), "HP 3")).toBeNull();
+});
+
+describe("akun kasir", () => {
+  const login = (username: string, pin: string, over = {}, token: string | null = null) =>
+    loginStaff(
+      db,
+      {
+        storeCode: store.code,
+        username,
+        pin,
+        deviceName: "HP 1",
+        knownStoreId: null,
+        replaceDevice: false,
+        ...over,
+      },
+      token,
+    );
+  const addSiti = () => addStaff(db, store.id, { name: "Siti", username: "siti", role: "CASHIER" });
+
+  it("kasir masuk pakai PIN sementara, lalu menggantinya", async () => {
+    const { id, pin } = await addSiti();
+    const first = await login("siti", pin);
+    expect(first).toMatchObject({ staffId: id, mustChangePin: true });
+    expect(first.snapshot.staff).toHaveLength(2);
+    expect(JSON.stringify(first.snapshot)).not.toMatch(/hash/i);
+    const newPin = pin === "222222" ? "333333" : "222222";
+    await expect(changeStaffPin(db, store.id, id, pin, pin)).rejects.toMatchObject({ status: 400 });
+    expect(await changeStaffPin(db, store.id, id, pin, newPin)).toEqual({ pinVersion: 2 });
+    await expect(verifyStaffPin(db, store.id, id, pin)).rejects.toMatchObject({ status: 403 });
+    expect(await verifyStaffPin(db, store.id, id, newPin)).toEqual({ mustChangePin: false, pinVersion: 2 });
+  });
+  it("satu warung satu HP, dan HP lama cuma keluar kalau disetujui", async () => {
+    const first = await login("owner", "123456");
+    await expect(login("owner", "123456")).rejects.toMatchObject({ status: 409 });
+    const again = await login("owner", "123456", {}, first.token); // HP yang sama login ulang
+    const moved = await login("owner", "123456", { replaceDevice: true });
+    expect(moved.token).not.toBe(again.token);
+    const rows = await db.select().from(devices);
+    expect(rows).toHaveLength(1);
+  });
+  it("tolak PIN salah, akun nonaktif, warung lain, dan kunci setelah 10 kali", async () => {
+    const { id, pin } = await addSiti();
+    await expect(login("siti", "x")).rejects.toMatchObject({ status: 401 });
+    await expect(login("owner", "123456", { knownStoreId: randomUUID() })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(verifyStaffPin(db, randomUUID(), id, pin)).rejects.toMatchObject({ status: 403 });
+    await setStaffActive(db, store.id, id, false);
+    await expect(login("siti", pin)).rejects.toMatchObject({ status: 401 });
+    for (let i = 0; i < 10; i++) await login("owner", "000000").catch(() => undefined);
+    await expect(login("owner", "123456")).rejects.toMatchObject({ status: 429 });
+  });
+  it("batas kasir paket Free tidak bisa dilewati, termasuk lewat aktifkan lagi", async () => {
+    const siti = await addSiti();
+    const budi = { name: "Budi", username: "budi", role: "CASHIER" } as const;
+    await expect(addStaff(db, store.id, budi)).rejects.toThrow("Paket Free");
+    await expect(addStaff(db, store.id, { ...budi, username: "siti", role: "ADMIN" })).rejects.toThrow(
+      "sudah dipakai",
+    );
+    await setStaffActive(db, store.id, siti.id, false);
+    const [a, b] = await Promise.allSettled([
+      addStaff(db, store.id, budi),
+      addStaff(db, store.id, { ...budi, username: "budi2" }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual(["fulfilled", "rejected"]);
+    await expect(setStaffActive(db, store.id, siti.id, true)).rejects.toThrow("Paket Free");
+  });
+  it("reset PIN dari owner membatalkan PIN lama, dan akun owner tidak bisa diutak-atik dari sini", async () => {
+    const { id, pin } = await addSiti();
+    const reset = await resetStaffPin(db, store.id, id);
+    if (reset.pin !== pin) {
+      await expect(verifyStaffPin(db, store.id, id, pin)).rejects.toMatchObject({ status: 403 });
+    }
+    expect(await verifyStaffPin(db, store.id, id, reset.pin)).toEqual({ mustChangePin: true, pinVersion: 2 });
+    const owner = (await listStaff(db, store.id)).find((s) => s.role === "OWNER")!;
+    await expect(resetStaffPin(db, store.id, owner.id)).rejects.toThrow("tidak ditemukan");
+    await expect(setStaffActive(db, store.id, owner.id, false)).rejects.toThrow("tidak ditemukan");
   });
 });
 

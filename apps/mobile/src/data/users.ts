@@ -1,6 +1,7 @@
-import { can, type Permission, PLAN_LIMITS, type Role } from "@lakubos/core";
+import { can, type Permission, type Role } from "@lakubos/core";
+import type { StoreSnapshot } from "@lakubos/schema";
 import { type Ctx, type Db, UserError } from "./context";
-import { getPlan, putSetting } from "./settings";
+import { putSetting } from "./settings";
 
 export interface User {
   id: string;
@@ -12,63 +13,46 @@ const MAX_TRIES = 5;
 const LOCK_MS = 30_000;
 const tries = new Map<string, { count: number; lockedUntil: number }>();
 
-async function hashPin(ctx: Ctx, pin: string): Promise<string> {
-  if (!/^\d{6}$/.test(pin)) throw new UserError("PIN harus 6 angka");
-  const salt = ctx.uuid();
-  return `${salt}:${await ctx.sha256(`${salt}:${pin}`)}`;
-}
-
-function cleanName(name: string, label: string): string {
-  const trimmed = name.trim();
-  if (!trimmed || trimmed.length > 80) throw new UserError(`${label} wajib diisi, maksimal 80 huruf`);
-  return trimmed;
-}
-
-export async function setupStore(
-  ctx: Ctx,
-  input: { storeName: string; ownerName: string; pin: string },
-): Promise<User> {
-  const storeName = cleanName(input.storeName, "Nama toko");
-  const user: User = { id: ctx.uuid(), name: cleanName(input.ownerName, "Nama owner"), role: "OWNER" };
-  const pinHash = await hashPin(ctx, input.pin);
-  await ctx.tx(async (db) => {
-    if (await db.first("SELECT 1 FROM users")) throw new UserError("Toko sudah pernah dibuat di HP ini");
-    await putSetting(db, "storeName", storeName);
-    await insertUser(db, user, pinHash);
-  });
-  return user;
-}
-
-const insertUser = (db: Db, u: User, pinHash: string) =>
-  db.run("INSERT INTO users (id, name, role, pin_hash) VALUES (?, ?, ?, ?)", [u.id, u.name, u.role, pinHash]);
-
 export const listUsers = (ctx: Ctx) =>
   ctx.db.all<User>("SELECT id, name, role FROM users WHERE active = 1 ORDER BY role = 'CASHIER', name");
 
-export async function addUser(
-  ctx: Ctx,
-  actor: User,
-  input: { name: string; role: Role; pin: string },
-): Promise<void> {
-  if (!can(actor.role, "user:manage")) throw new UserError("Cuma owner yang bisa menambah pengguna");
-  const user: User = { id: ctx.uuid(), name: cleanName(input.name, "Nama"), role: input.role };
-  const pinHash = await hashPin(ctx, input.pin);
-  const { maxCashiers } = PLAN_LIMITS[await getPlan(ctx)];
+export const findUser = (ctx: Ctx, id: string) =>
+  ctx.db.first<User>("SELECT id, name, role FROM users WHERE id = ? AND active = 1", [id]);
+
+/** Samakan warung dan pengguna dengan server. PIN yang sudah diganti di server dilupakan di HP. */
+export async function applySnapshot(ctx: Ctx, { store, staff }: StoreSnapshot): Promise<void> {
   await ctx.tx(async (db) => {
-    if (user.role === "CASHIER") {
-      const row = await db.first<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role = 'CASHIER'",
+    await putSetting(db, "remoteStoreId", store.id);
+    await putSetting(db, "storeName", store.name);
+    await putSetting(db, "storeCode", store.code);
+    await db.run("UPDATE users SET active = 0");
+    for (const s of staff) {
+      await db.run(
+        `INSERT INTO users (id, username, name, role, active, pin_version, pin_hash) VALUES (?, ?, ?, ?, ?, ?, '')
+         ON CONFLICT (id) DO UPDATE SET username = excluded.username, name = excluded.name,
+           role = excluded.role, active = excluded.active, pin_version = excluded.pin_version,
+           pin_hash = CASE WHEN pin_version = excluded.pin_version THEN pin_hash ELSE '' END`,
+        [s.id, s.username, s.name, s.role, Number(s.active), s.pinVersion],
       );
-      if ((row?.n ?? 0) >= maxCashiers) throw new UserError(`Paket Free cuma bisa ${maxCashiers} kasir`);
     }
-    await insertUser(db, user, pinHash);
   });
 }
 
-export async function removeUser(ctx: Ctx, actor: User, userId: string): Promise<void> {
-  if (!can(actor.role, "user:manage")) throw new UserError("Cuma owner yang bisa menghapus pengguna");
-  if (actor.id === userId) throw new UserError("Akun sendiri tidak bisa dihapus");
-  await ctx.tx((db) => db.run("UPDATE users SET active = 0 WHERE id = ?", [userId]));
+/** false = orang ini belum pernah masuk di HP ini, atau PIN-nya sudah diganti. PIN harus dicek ke server. */
+export async function hasLocalPin(ctx: Ctx, userId: string): Promise<boolean> {
+  const row = await ctx.db.first("SELECT 1 FROM users WHERE id = ? AND active = 1 AND pin_hash <> ''", [
+    userId,
+  ]);
+  return row !== null;
+}
+
+/** Simpan hash PIN yang sudah dibenarkan server, supaya berikutnya bisa masuk tanpa internet. */
+export async function savePin(ctx: Ctx, userId: string, pin: string, pinVersion: number): Promise<void> {
+  const salt = ctx.uuid();
+  const hash = `${salt}:${await ctx.sha256(`${salt}:${pin}`)}`;
+  await ctx.tx((db) =>
+    db.run("UPDATE users SET pin_hash = ?, pin_version = ? WHERE id = ?", [hash, pinVersion, userId]),
+  );
 }
 
 export async function verifyPin(ctx: Ctx, userId: string, pin: string): Promise<User> {
@@ -80,7 +64,7 @@ export async function verifyPin(ctx: Ctx, userId: string, pin: string): Promise<
     );
   }
   const row = await ctx.db.first<User & { pin_hash: string }>(
-    "SELECT id, name, role, pin_hash FROM users WHERE id = ? AND active = 1",
+    "SELECT id, name, role, pin_hash FROM users WHERE id = ? AND active = 1 AND pin_hash <> ''",
     [userId],
   );
   const [salt, hash] = (row?.pin_hash ?? ":").split(":");

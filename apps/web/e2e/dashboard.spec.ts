@@ -86,6 +86,8 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
   test.setTimeout(90_000);
   await page.goto("/register");
   await page.getByLabel("Nama toko").fill("Toko Berkah");
+  await page.getByLabel("Nama kamu").fill("Fikri");
+  await page.getByLabel(/^PIN 6 angka/).fill("123456");
   await page.getByLabel("Email").fill(`${randomUUID()}@contoh.id`);
   await page.getByLabel(/^Password/).fill("rahasia-banget");
   await page.getByRole("button", { name: "Daftar" }).click();
@@ -98,10 +100,37 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
   }
 
   await page.getByRole("link", { name: "Hubungkan HP pertama" }).click();
-  await page.getByRole("button", { name: "Buat kode untuk HP baru" }).click();
-  const code = await page.getByTestId("pairing-code").innerText();
-  const { token, storeId } = await createApiClient({ baseUrl: baseURL! }).pair(code, "HP depan");
+  const storeCode = await page.getByTestId("store-code").innerText();
+  expect(storeCode).toMatch(/^BERKAH\d{4}$/);
+
+  await page.getByRole("link", { name: "Pengguna" }).first().click();
+  await page.getByLabel("Nama").fill("Siti");
+  await page.getByLabel("Username").fill("Siti");
+  await page.getByRole("button", { name: "Tambah" }).click();
+  await expect(page.getByText("PIN sementara untuk Siti")).toBeVisible();
+  const pin = await page.getByTestId("new-pin").innerText();
+
+  // Kasir masuk di HP: dari sini semua permintaan memakai token HP itu.
+  const { token, snapshot, mustChangePin } = await createApiClient({ baseUrl: baseURL! }).login({
+    storeCode,
+    username: "siti",
+    pin,
+    deviceName: "HP depan",
+    knownStoreId: null,
+    replaceDevice: false,
+  });
+  expect(mustChangePin).toBe(true);
+  const storeId = snapshot.store.id;
   const api = createApiClient({ baseUrl: baseURL!, token });
+
+  await page.getByRole("button", { name: "Reset PIN Siti" }).click();
+  await expect(page.getByTestId("new-pin")).not.toHaveText(pin);
+  const siti = (await api.store()).staff.find((member) => member.username === "siti")!;
+  expect(siti.pinVersion).toBe(2);
+  await expect(api.verifyPin(siti.id, pin)).rejects.toMatchObject({ status: 403 });
+  const newPin = await page.getByTestId("new-pin").innerText();
+  await api.changePin(siti.id, newPin, "222222");
+  expect(await api.verifyPin(siti.id, "222222")).toEqual({ mustChangePin: false, pinVersion: 3 });
 
   // Dashboard sudah terbuka duluan, lalu HP mengirim data. Angkanya harus berubah tanpa refresh.
   await page.getByRole("link", { name: "Ringkasan" }).click();

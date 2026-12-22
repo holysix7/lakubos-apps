@@ -1,23 +1,26 @@
-import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { and, eq, gte, lt, or, TransactionRollbackError } from "drizzle-orm";
+import { eq, TransactionRollbackError } from "drizzle-orm";
 import { createContext, createCookieSessionStorage, type MiddlewareFunction, redirect } from "react-router";
 import { type Db, getDb } from "./db.server";
-import { devices, owners, pairingCodes, stores } from "./schema.server";
+import { createLimiter } from "./rate-limit.server";
+import { devices, owners, staff, stores } from "./schema.server";
+import { createStoreCode } from "./store-code.server";
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
-const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(Buffer.from(sha256(a)), Buffer.from(sha256(b)));
 }
 
-async function hashPassword(password: string): Promise<string> {
+/** Dipakai juga untuk PIN. */
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   return `${salt.toString("hex")}:${(await scryptAsync(password, salt, 64)).toString("hex")}`;
 }
 
-async function verifyPassword(password: string, stored: string): Promise<boolean> {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt = "", hash = ""] = stored.split(":");
   const actual = await scryptAsync(password, Buffer.from(salt, "hex"), 64);
   const expected = Buffer.from(hash, "hex");
@@ -28,16 +31,25 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
 
 export interface Store {
   id: string;
+  code: string;
   name: string;
   utcOffsetMinutes: number;
 }
 
 export async function registerOwner(
   db: Db,
-  input: { storeName: string; email: string; password: string; utcOffsetMinutes: number },
+  input: {
+    storeName: string;
+    ownerName: string;
+    email: string;
+    password: string;
+    /** PIN owner untuk masuk di HP. */
+    pin: string;
+    utcOffsetMinutes: number;
+  },
 ): Promise<string | null> {
   const email = input.email.trim().toLowerCase();
-  const passwordHash = await hashPassword(input.password);
+  const [passwordHash, pinHash] = await Promise.all([hashPassword(input.password), hashPassword(input.pin)]);
   const now = new Date().toISOString();
   const ownerId = randomUUID();
   const storeId = randomUUID();
@@ -45,6 +57,7 @@ export async function registerOwner(
     await db.transaction(async (tx) => {
       await tx.insert(stores).values({
         id: storeId,
+        code: await createStoreCode(tx, input.storeName),
         name: input.storeName,
         utcOffsetMinutes: input.utcOffsetMinutes,
         createdAt: now,
@@ -56,6 +69,16 @@ export async function registerOwner(
         .returning({ id: owners.id });
       // Email sudah dipakai: tokonya ikut dibatalkan.
       if (created.length === 0) tx.rollback();
+      await tx.insert(staff).values({
+        id: randomUUID(),
+        storeId,
+        username: "owner",
+        name: input.ownerName,
+        role: "OWNER",
+        pinHash,
+        mustChangePin: false,
+        createdAt: now,
+      });
     });
   } catch (error) {
     if (error instanceof TransactionRollbackError) return null;
@@ -64,11 +87,9 @@ export async function registerOwner(
   return ownerId;
 }
 
-const MAX_FAILURES = 10;
-const WINDOW_MS = 15 * 60_000;
-// Cukup buat satu proses server. Kalau nanti lebih dari satu instance, pindahin ke Redis/DB.
-const failures = new Map<string, { count: number; resetAt: number }>();
-const dummyHash = hashPassword(randomUUID());
+const ownerLogins = createLimiter(10);
+/** Tetap dihitung walau akunnya tidak ada, supaya waktunya tidak membocorkan akun yang terdaftar. */
+export const dummyHash = hashPassword(randomUUID());
 
 export async function loginOwner(
   db: Db,
@@ -76,28 +97,18 @@ export async function loginOwner(
   password: string,
 ): Promise<string | "LOCKED" | null> {
   const email = rawEmail.trim().toLowerCase();
-  const now = Date.now();
-  const entry = failures.get(email);
-  if (entry && entry.resetAt > now && entry.count >= MAX_FAILURES) return "LOCKED";
+  if (ownerLogins.locked(email)) return "LOCKED";
 
   const [owner] = await db
     .select({ id: owners.id, passwordHash: owners.passwordHash })
     .from(owners)
     .where(eq(owners.email, email));
-  // Tetap hitung hash walau email tidak ada, supaya waktunya tidak membocorkan email terdaftar.
   const ok = await verifyPassword(password, owner?.passwordHash ?? (await dummyHash));
   if (owner && ok) {
-    failures.delete(email);
+    ownerLogins.clear(email);
     return owner.id;
   }
-  if (failures.size > 10_000) failures.clear();
-  const active = failures.get(email);
-  failures.set(
-    email,
-    active && active.resetAt > now
-      ? { ...active, count: active.count + 1 }
-      : { count: 1, resetAt: now + WINDOW_MS },
-  );
+  ownerLogins.fail(email);
   return null;
 }
 
@@ -136,7 +147,12 @@ async function findStore(request: Request): Promise<Store | undefined> {
   const ownerId = session.get("ownerId");
   if (!ownerId) return undefined;
   const [store] = await getDb()
-    .select({ id: stores.id, name: stores.name, utcOffsetMinutes: stores.utcOffsetMinutes })
+    .select({
+      id: stores.id,
+      code: stores.code,
+      name: stores.name,
+      utcOffsetMinutes: stores.utcOffsetMinutes,
+    })
     .from(owners)
     .innerJoin(stores, eq(stores.id, owners.storeId))
     .where(eq(owners.id, ownerId));
@@ -157,44 +173,6 @@ export const guestMiddleware: MiddlewareFunction<Response> = async ({ request })
 };
 
 // ---------- HP kasir (API) ----------
-
-// Tanpa I, L, O, 0, 1 supaya tidak salah baca.
-const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const PAIRING_TTL_MS = 10 * 60_000;
-
-export async function createPairingCode(db: Db, storeId: string, now = Date.now()): Promise<string> {
-  const code = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
-  await db.transaction(async (tx) => {
-    await tx
-      .delete(pairingCodes)
-      .where(or(eq(pairingCodes.storeId, storeId), lt(pairingCodes.expiresAt, new Date(now).toISOString())));
-    await tx
-      .insert(pairingCodes)
-      .values({ codeHash: sha256(code), storeId, expiresAt: new Date(now + PAIRING_TTL_MS).toISOString() });
-  });
-  return code;
-}
-
-export function pairDevice(db: Db, code: string, deviceName: string, now = Date.now()) {
-  const at = new Date(now).toISOString();
-  return db.transaction(async (tx) => {
-    const [pairing] = await tx
-      .delete(pairingCodes)
-      .where(and(eq(pairingCodes.codeHash, sha256(code)), gte(pairingCodes.expiresAt, at)))
-      .returning({ storeId: pairingCodes.storeId });
-    if (!pairing) return null;
-    const token = randomBytes(32).toString("base64url");
-    await tx.insert(devices).values({
-      id: randomUUID(),
-      storeId: pairing.storeId,
-      name: deviceName,
-      tokenHash: sha256(token),
-      createdAt: at,
-    });
-    const [store] = await tx.select({ name: stores.name }).from(stores).where(eq(stores.id, pairing.storeId));
-    return { token, storeId: pairing.storeId, storeName: store!.name };
-  });
-}
 
 export async function storeHasDevice(db: Db, storeId: string): Promise<boolean> {
   const rows = await db.select({ id: devices.id }).from(devices).where(eq(devices.storeId, storeId)).limit(1);

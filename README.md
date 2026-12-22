@@ -26,7 +26,7 @@ pnpm install
 cp apps/web/.env.example apps/web/.env   # cek DATABASE_URL
 pnpm db:migrate                           # buat database dan tabel
 pnpm db:seed                              # opsional, isi toko contoh
-pnpm web --host
+pnpm web
 
 # Terminal 2: app Android
 cp apps/mobile/.env.example apps/mobile/.env.local
@@ -36,10 +36,10 @@ pnpm mobile:android
 Build pertama agak lama. Setelah terpasang di HP/emulator, cukup `pnpm mobile`.
 App ini butuh development build. Jangan pakai Expo Go, karena RevenueCat tidak jalan penuh di sana.
 
-Pakai HP asli? Ganti `EXPO_PUBLIC_API_URL` ke `http://<IP laptop>:5173`, satu WiFi.
-Untuk build rilis, alamatnya harus HTTPS.
+Pakai HP asli? Pastikan satu WiFi dengan laptop. Alamat server mengikuti IP laptop secara otomatis selama `EXPO_PUBLIC_API_URL` kosong.
+Untuk build rilis, isi `EXPO_PUBLIC_API_URL` dengan alamat HTTPS.
 
-Hubungkan HP ke web: daftar di web → **HP kasir** → **Buat kode** → di app buka **Lainnya → Sync ke web**.
+Masuk di HP: daftar di web, lihat kode warung di halaman **HP kasir**, lalu isi kode itu di app dengan username `owner` dan PIN yang dibuat saat daftar. Kasir ditambah di halaman **Pengguna**.
 
 ## Cek kode
 
@@ -59,41 +59,44 @@ Kamera, suara, printer, dan pembelian Pro tetap harus dites di HP.
 
 ### Siapa melakukan apa
 
-| Yang dilakukan                         | Kasir | Admin | Owner |
-| -------------------------------------- | :---: | :---: | :---: |
-| Buka shift, jualan, kas masuk/keluar   |  Ya   |  Ya   |  Ya   |
-| Tutup shift sendiri                    |  Ya   |  Ya   |  Ya   |
-| Tutup shift orang lain                 |   -   |  Ya   |  Ya   |
-| Menyetujui pembatalan transaksi        |   -   |  Ya   |  Ya   |
-| Kelola produk, stok, dan harga modal   |   -   |  Ya   |  Ya   |
-| Laporan dan laba di HP                 |   -   |   -   |  Ya   |
-| Kelola pengguna, sync ke web, beli Pro |   -   |   -   |  Ya   |
+| Yang dilakukan                       | Kasir | Admin | Owner |
+| ------------------------------------ | :---: | :---: | :---: |
+| Buka shift, jualan, kas masuk/keluar |  Ya   |  Ya   |  Ya   |
+| Tutup shift sendiri                  |  Ya   |  Ya   |  Ya   |
+| Tutup shift orang lain               |   -   |  Ya   |  Ya   |
+| Menyetujui pembatalan transaksi      |   -   |  Ya   |  Ya   |
+| Kelola produk, stok, dan harga modal |   -   |  Ya   |  Ya   |
+| Laporan dan laba di HP               |   -   |   -   |  Ya   |
+| Kelola pengguna (di web), beli Pro   |   -   |   -   |  Ya   |
 
 Daftar ini diatur di `packages/core/src/roles.ts`. Dashboard web cuma untuk owner.
 
-### Dua login yang berbeda
+### Login di web dan di HP
 
-|                      | App kasir di HP                 | Dashboard web                     |
-| -------------------- | ------------------------------- | --------------------------------- |
-| Dipakai oleh         | Owner, admin, kasir             | Owner                             |
-| Masuk dengan         | Pilih nama, lalu PIN 6 angka    | Email dan password                |
-| Dicek di             | SQLite di HP, jadi bisa offline | Server, sesi berlaku 14 hari      |
-| Kalau salah terus    | 5 kali: tunggu 30 detik         | 10 kali: tunggu maksimal 15 menit |
-| Akunnya dibuat lewat | Setup awal, lalu menu Pengguna  | Halaman `/register`               |
+|                   | App kasir di HP                                                    | Dashboard web                     |
+| ----------------- | ------------------------------------------------------------------ | --------------------------------- |
+| Dipakai oleh      | Owner, admin, kasir                                                | Owner                             |
+| Pertama kali      | Kode warung, username, PIN. Butuh internet                         | Daftar di `/register`             |
+| Berikutnya        | Pilih nama, lalu PIN 6 angka. Bisa offline                         | Email dan password, sesi 14 hari  |
+| Kalau salah terus | Offline 5 kali: tunggu 30 detik. Online 10 kali: maksimal 15 menit | 10 kali: tunggu maksimal 15 menit |
+| Akunnya dibuat    | Akun owner saat daftar, sisanya oleh owner di halaman **Pengguna** | Saat daftar                       |
 
-Dua akun ini tidak saling terhubung. PIN dan daftar pengguna tidak pernah dikirim ke server.
-Yang menghubungkan HP dan toko di web adalah [kode pairing](#menghubungkan-hp-ke-web).
+- Server adalah sumber utama akun dan PIN. Daftar pengguna turun ke HP tiap sync, tanpa hash PIN.
+- Tiap orang butuh internet saat pertama kali masuk di sebuah HP. Setelah PIN-nya dibenarkan server, HP menyimpan hash-nya sendiri untuk login offline.
+- PIN dari owner cuma sementara dan wajib diganti saat masuk pertama kali.
+- Kalau PIN direset atau akun dinonaktifkan di web, HP baru tahu saat online.
 
 ### Satu hari di warung
 
 ```mermaid
 flowchart TD
-    A([Buka app]) --> B{Toko sudah dibuat di HP ini?}
-    B -- Belum --> C[Setup: nama toko, nama owner, PIN]
-    C --> C2[Owner langsung masuk]
+    A([Buka app]) --> B{HP ini sudah masuk ke warung?}
+    B -- Belum --> C[Isi kode warung, username, PIN]
+    C --> C2{PIN sementara?}
+    C2 -- Ya --> C3[Buat PIN sendiri]
+    C2 -- Tidak --> E
+    C3 --> E
     B -- Sudah --> D[Login: pilih nama, isi PIN]
-    C2 --> P[Tambah produk dan stok awal]
-    P --> E
     D --> E{Ada shift yang buka?}
     E -- Tidak --> F[Buka shift: hitung modal kas awal]
     F --> G
@@ -180,7 +183,7 @@ flowchart LR
 
 - **SQLite di HP adalah sumber utama untuk kasir.** Semua layar kasir membaca dan menulis ke sana, bukan ke server.
 - **Postgres adalah salinan di server** untuk dashboard owner. Browser tidak lewat `/api`, tapi langsung lewat `loader` dan `action`.
-- Data usaha mengalir satu arah, dari HP ke server. Yang turun ke HP cuma status paket Free/Pro.
+- Data usaha mengalir satu arah, dari HP ke server. Yang turun ke HP cuma nama warung, daftar pengguna, dan status paket.
 
 ### Dari tombol Bayar sampai dashboard owner
 
@@ -211,8 +214,8 @@ sequenceDiagram
     end
     API-->>App: Hasil per event
     App->>DB: Tandai SENT atau REJECTED
-    App->>API: GET /api/entitlement
-    API-->>App: Free atau Pro
+    App->>API: GET /api/store
+    API-->>App: Pengguna dan paket terbaru
     O->>API: Minta data terbaru tiap 10 detik
     API-->>O: Omzet dan transaksi baru
 ```
@@ -228,11 +231,11 @@ flowchart LR
     K -- Datanya salah --> R[REJECTED]
 ```
 
-Sync berjalan kalau HP sudah terhubung ke web, yaitu:
+Sync berjalan sendiri setelah HP masuk ke warung, yaitu:
 
 - setelah buka/tutup shift, transaksi, pembatalan, dan perubahan produk atau stok
 - tiap 1 menit, saat app dibuka, dan saat app kembali ke layar
-- saat owner menekan **Sync sekarang** di **Lainnya → Sync ke web**
+- saat owner menekan **Sync sekarang** di **Lainnya → Status sync**
 
 | Event           | Kapan dibuat                          | Yang dilakukan server                         |
 | --------------- | ------------------------------------- | --------------------------------------------- |
@@ -245,43 +248,49 @@ Sync berjalan kalau HP sudah terhubung ke web, yaitu:
 
 Bentuk tiap event ada di `packages/schema/src/index.ts`.
 
-**Yang tidak dikirim ke server:** pengguna dan PIN, rincian kas masuk/keluar, dan pengaturan HP. Data ini hilang kalau HP hilang.
+**Yang tidak dikirim ke server:** rincian kas masuk/keluar, dan pengaturan HP. Data ini hilang kalau HP hilang.
 
 ### Kalau ada yang tidak beres
 
-| Kejadian                                   | Yang terjadi                                                                         |
-| ------------------------------------------ | ------------------------------------------------------------------------------------ |
-| Internet mati                              | Kasir tetap jualan. Event menunggu di outbox dan dikirim berurutan saat online       |
-| Tombol bayar tertekan dua kali             | ID transaksi sudah dibuat sejak keranjang dimulai, jadi tetap satu transaksi         |
-| Terkirim, tapi jawaban server tidak sampai | HP mengirim ulang, server mengenali ID event dan menjawab `DUPLICATE`                |
-| Satu event datanya salah                   | Cuma event itu yang ditolak, yang lain tetap masuk. Alasannya tampil di menu Sync    |
-| Server atau Postgres mati                  | Event tetap `PENDING` dan dicoba lagi                                                |
-| HP diputus dari web                        | Token dihapus dan HP butuh kode baru dari toko yang sama. Data dan antrean tetap ada |
-| HP hilang atau rusak                       | Yang sudah ter-sync aman di server, tapi **belum bisa** ditarik ke HP baru           |
+| Kejadian                                   | Yang terjadi                                                                      |
+| ------------------------------------------ | --------------------------------------------------------------------------------- |
+| Internet mati                              | Kasir tetap jualan. Event menunggu di outbox dan dikirim berurutan saat online    |
+| Tombol bayar tertekan dua kali             | ID transaksi sudah dibuat sejak keranjang dimulai, jadi tetap satu transaksi      |
+| Terkirim, tapi jawaban server tidak sampai | HP mengirim ulang, server mengenali ID event dan menjawab `DUPLICATE`             |
+| Satu event datanya salah                   | Cuma event itu yang ditolak, yang lain tetap masuk. Alasannya tampil di menu Sync |
+| Server atau Postgres mati                  | Event tetap `PENDING` dan dicoba lagi                                             |
+| HP dikeluarkan dari web                    | HP harus login lagi ke warung yang sama. Data dan antrean tetap ada               |
+| HP hilang atau rusak                       | Yang sudah ter-sync aman di server, tapi **belum bisa** ditarik ke HP baru        |
 
 Event `REJECTED` tidak dikirim ulang otomatis. Artinya data di HP dan server berbeda, jadi penyebabnya perlu dicek.
 
-### Menghubungkan HP ke web
+### Login pertama di HP
 
 ```mermaid
 sequenceDiagram
-    actor O as Owner
-    participant W as Dashboard web
-    participant S as Server
+    actor K as Owner atau kasir
     participant H as App kasir
+    participant S as Server
 
-    O->>W: Daftar atau login
-    O->>W: HP kasir, Buat kode
-    W->>S: Minta kode
-    S-->>W: 8 karakter, berlaku 10 menit, sekali pakai
-    O->>H: Lainnya, Sync ke web, isi kode
-    H->>S: POST /api/pair
-    S-->>H: Token HP dan ID toko
+    K->>H: Kode warung, username, PIN
+    H->>S: POST /api/login
+    alt Warung masih dipakai di HP lain
+        S-->>H: Nama HP lama dan kapan terakhir sync
+        K->>H: Setuju mengeluarkan HP lama
+        H->>S: POST /api/login lagi, dengan persetujuan
+    end
+    S-->>H: Token HP, pengguna, dan paket
     H->>H: Simpan token di SecureStore
-    H->>S: Kirim semua antrean, termasuk sebelum terhubung
+    opt PIN masih sementara
+        K->>H: PIN baru
+        H->>S: POST /api/pin/change
+    end
+    H->>S: Kirim antrean yang belum terkirim
 ```
 
-Server cuma menyimpan hash kode dan token. Tiap permintaan dari HP membawa token itu, dan dari situ server tahu datanya milik toko mana. HP tidak bisa memilih toko sendiri.
+- Server cuma menyimpan hash token. Dari token itu server tahu data yang masuk milik toko mana, jadi HP tidak bisa memilih toko sendiri.
+- HP yang sudah berisi data satu warung tidak bisa login ke warung lain, supaya datanya tidak tercampur.
+- Transaksi di HP lama yang belum terkirim tidak ikut pindah.
 
 ### Langganan Pro
 
@@ -298,11 +307,11 @@ sequenceDiagram
     H->>H: Pro langsung aktif di HP
     R->>S: Webhook dengan secret
     S->>S: Simpan status langganan toko
-    H->>S: GET /api/entitlement tiap sync
+    H->>S: GET /api/store tiap sync
     S-->>H: Status terbaru
 ```
 
-- HP harus sudah terhubung ke web, karena langganan menempel ke toko, bukan ke orang.
+- HP harus sudah masuk ke warung, karena langganan menempel ke toko, bukan ke orang.
 - Saat offline, Pro tetap jalan sampai 3 hari setelah masa berlakunya habis.
 - Kalau langganan habis, toko turun ke Free. Jualan dan data lama tetap bisa dipakai, tapi menambah produk atau kasir di atas batas Free ditolak.
 
@@ -342,13 +351,13 @@ Halaman di `protected` harus punya `loader`, supaya sesi tetap dicek saat pindah
 
 Tabel didefinisikan di `apps/web/app/lib/schema.server.ts` dan dikelompokkan per schema Postgres:
 
-| Schema        | Tabel                                          |
-| ------------- | ---------------------------------------------- |
-| `identity`    | `stores`, `owners`, `devices`, `pairing_codes` |
-| `inventory`   | `products`, `stock_movements`                  |
-| `pos`         | `shifts`, `sales`, `sale_items`                |
-| `billing`     | `subscriptions`                                |
-| `integration` | `sync_events`, `webhook_events`                |
+| Schema        | Tabel                                  |
+| ------------- | -------------------------------------- |
+| `identity`    | `stores`, `owners`, `staff`, `devices` |
+| `inventory`   | `products`, `stock_movements`          |
+| `pos`         | `shifts`, `sales`, `sale_items`        |
+| `billing`     | `subscriptions`                        |
+| `integration` | `sync_events`, `webhook_events`        |
 
 - **Mengubah tabel**: edit file schema, jalankan `pnpm db:generate --name nama_perubahan`, cek SQL-nya di `apps/web/db/migrations`, lalu `pnpm db:migrate`. Migration yang sudah dirilis jangan diedit.
 - **Data contoh**: `pnpm db:seed` membuat ulang satu toko Pro dan satu toko Free. Toko lain tidak disentuh, dan cuma bisa ke database lokal. Akunnya ada di `apps/web/db/seed.ts`.
@@ -384,7 +393,8 @@ Isi paket Free dan Pro diatur di `packages/core/src/plans.ts`.
 
 - **Printer thermal**: sekarang struk dibagikan sebagai teks. Encoder ESC/POS sudah ada di `packages/core/src/receipt.ts`, tinggal bikin driver di `apps/mobile/src/services/printer.ts`.
 - **Lebih dari satu HP per toko**: sync masih satu arah, dari HP ke web. Produk dan stok belum turun ke HP lain.
-- **Pulihkan data ke HP baru** dan **reset PIN**.
+- **Pulihkan data ke HP baru** dari server. HP baru bisa login, tapi produknya belum ikut turun.
+- **Tombol Lupa PIN di HP**: sekarang kasir minta langsung ke owner, lalu owner mereset PIN di web.
 - QRIS, retur, pajak, dan supplier.
 - Kas masuk/keluar belum tampil satu per satu di web. Hasil akhirnya sudah masuk di selisih shift.
 

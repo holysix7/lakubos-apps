@@ -1,0 +1,1 @@
+DROP TABLE "identity"."pairing_codes" CASCADE;

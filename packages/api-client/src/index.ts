@@ -1,17 +1,23 @@
 import {
-  type EntitlementResponse,
-  entitlementResponse,
-  type PairResponse,
-  pairResponse,
+  type ChangePinResponse,
+  changePinResponse,
+  type LoginRequest,
+  type LoginResponse,
+  loginResponse,
+  type StoreSnapshot,
   type SyncEvent,
   type SyncResponse,
+  storeSnapshot,
   syncResponse,
+  type VerifyPinResponse,
+  verifyPinResponse,
 } from "@lakubos/schema";
 
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -53,7 +59,8 @@ export function createApiClient({
           data && typeof data === "object" && "error" in data
             ? String(data.error)
             : `Server error (${res.status})`;
-        throw new ApiError(message, res.status);
+        const code = data && typeof data === "object" && "code" in data ? String(data.code) : undefined;
+        throw new ApiError(message, res.status, code);
       }
       return schema.parse(data);
     } finally {
@@ -62,10 +69,14 @@ export function createApiClient({
   }
 
   return {
-    pair: (code: string, deviceName: string): Promise<PairResponse> =>
-      request("/api/pair", pairResponse, { code, deviceName }),
+    /** Token lama ikut dikirim kalau ada, supaya HP yang sama tidak dianggap HP baru. */
+    login: (input: LoginRequest): Promise<LoginResponse> => request("/api/login", loginResponse, input),
+    store: (): Promise<StoreSnapshot> => request("/api/store", storeSnapshot),
+    verifyPin: (staffId: string, pin: string): Promise<VerifyPinResponse> =>
+      request("/api/pin/verify", verifyPinResponse, { staffId, pin }),
+    changePin: (staffId: string, currentPin: string, newPin: string): Promise<ChangePinResponse> =>
+      request("/api/pin/change", changePinResponse, { staffId, currentPin, newPin }),
     sync: (events: Array<SyncEvent>): Promise<SyncResponse> => request("/api/sync", syncResponse, { events }),
-    entitlement: (): Promise<EntitlementResponse> => request("/api/entitlement", entitlementResponse),
   };
 }
 export type ApiClient = ReturnType<typeof createApiClient>;

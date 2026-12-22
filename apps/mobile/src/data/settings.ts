@@ -1,7 +1,16 @@
 import { activePlan, type Entitlement, FREE_ENTITLEMENT, OFFLINE_GRACE_MS, type Plan } from "@lakubos/core";
 import type { Ctx, Db } from "./context";
 
-type Key = "storeName" | "remoteStoreId" | "entitlement" | "entitlementHoldUntil" | "voice" | "lastSyncAt";
+type Key =
+  | "storeName"
+  | "storeCode"
+  | "remoteStoreId"
+  /** "1" = HP ini dikeluarkan dari warung dan harus login lagi. */
+  | "disconnected"
+  | "entitlement"
+  | "entitlementHoldUntil"
+  | "voice"
+  | "lastSyncAt";
 
 export async function getSetting(ctx: Ctx, key: Key): Promise<string | null> {
   return (

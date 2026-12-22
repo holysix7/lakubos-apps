@@ -3,11 +3,12 @@ import { useState } from "react";
 import { View } from "react-native";
 import { UserError } from "../../data/context";
 import { voidSale } from "../../data/sales";
-import { listUsers, verifyPin } from "../../data/users";
+import { listUsers } from "../../data/users";
 import { useAppMutation } from "../../hooks/use-app-mutation";
 import { useLocalQuery } from "../../hooks/use-local-query";
 import { pinInputProps } from "../../lib/pin-input-props";
 import { useApp } from "../../providers/app-provider";
+import { signIn } from "../../services/auth";
 import { Button } from "../atoms/button";
 import { Text } from "../atoms/text";
 import { Choices } from "../molecules/choices";
@@ -25,7 +26,9 @@ export function VoidSaleForm({ saleId, onDone }: { saleId: string; onDone: () =>
   const submit = useAppMutation(
     async () => {
       if (!reason.trim()) throw new UserError("Alasan pembatalan wajib diisi");
-      await verifyPin(ctx, approverId, pin);
+      const { mustChangePin } = await signIn(ctx, approverId, pin);
+      if (mustChangePin)
+        throw new UserError("PIN ini masih sementara. Masuk dulu di HP ini untuk menggantinya.");
       await voidSale(ctx, saleId, approverId, reason);
     },
     { sync: true, onSuccess: onDone },

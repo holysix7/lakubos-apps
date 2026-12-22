@@ -10,6 +10,7 @@ import {
   pgSchema,
   primaryKey,
   text,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -20,7 +21,7 @@ import {
  * Tabel dikelompokkan per schema Postgres, tidak ada yang di `public`.
  */
 
-/** Toko, pemiliknya, dan HP yang boleh mengirim data. */
+/** Toko, akun web dan HP, serta HP yang boleh mengirim data. */
 export const identity = pgSchema("identity");
 /** Barang dan mutasi stok. */
 export const inventory = pgSchema("inventory");
@@ -45,6 +46,8 @@ const storeId = () =>
 
 export const stores = identity.table("stores", {
   id: uuid().primaryKey(),
+  /** Diketik kasir saat login pertama di HP, misalnya BERKAH2718. */
+  code: text().notNull().unique(),
   name: text().notNull(),
   utcOffsetMinutes: integer().notNull().default(420),
   createdAt: isoTime().notNull(),
@@ -62,14 +65,26 @@ export const owners = identity.table(
   (t) => [index().on(t.storeId)],
 );
 
-export const pairingCodes = identity.table(
-  "pairing_codes",
+/** Akun untuk app kasir. Terpisah dari `owners`, yang dipakai login ke web. */
+export const staff = identity.table(
+  "staff",
   {
-    codeHash: text().primaryKey(),
+    id: uuid().primaryKey(),
     storeId: storeId(),
-    expiresAt: isoTime().notNull(),
+    username: text().notNull(),
+    name: text().notNull(),
+    role: text({ enum: ["OWNER", "ADMIN", "CASHIER"] }).notNull(),
+    /** Kosong = belum punya PIN, jadi belum bisa login. */
+    pinHash: text().notNull(),
+    pinVersion: integer().notNull().default(1),
+    mustChangePin: boolean().notNull(),
+    active: boolean().notNull().default(true),
+    createdAt: isoTime().notNull(),
   },
-  (t) => [index().on(t.storeId)],
+  (t) => [
+    unique().on(t.storeId, t.username),
+    check("staff_role_check", sql`${t.role} IN ('OWNER', 'ADMIN', 'CASHIER')`),
+  ],
 );
 
 export const devices = identity.table(
