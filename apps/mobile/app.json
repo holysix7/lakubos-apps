@@ -27,9 +27,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Lakubos memakai kamera buat scan barcode produk.",
+          "cameraPermission": "Lakubos memakai kamera buat scan barcode dan foto produk.",
           "microphonePermission": false,
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Lakubos membuka galeri buat memilih foto produk.",
+          "cameraPermission": "Lakubos memakai kamera buat scan barcode dan foto produk.",
+          "microphonePermission": false
         }
       ],
       [

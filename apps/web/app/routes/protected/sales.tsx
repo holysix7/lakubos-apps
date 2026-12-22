@@ -11,15 +11,15 @@ export const meta: Route.MetaFunction = () => [{ title: "Transaksi | Lakubos" }]
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
-  const data = await loadSales(getDb(), store, new URL(request.url).searchParams.get("day"));
-  const state = dehydrateData(salesQuery(store.id, data.day).queryKey, data);
-  return { storeId: store.id, day: data.day, state };
+  const data = await loadSales(getDb(), store, new URL(request.url).searchParams);
+  const state = dehydrateData(salesQuery(store.id, data.query).queryKey, data);
+  return { storeId: store.id, query: data.query, state };
 }
 
 export default function Sales({ loaderData }: Route.ComponentProps) {
   return (
     <HydrationBoundary state={loaderData.state}>
-      <SalesOverview storeId={loaderData.storeId} day={loaderData.day} />
+      <SalesOverview storeId={loaderData.storeId} query={loaderData.query} />
     </HydrationBoundary>
   );
 }

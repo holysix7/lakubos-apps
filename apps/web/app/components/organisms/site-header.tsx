@@ -1,6 +1,7 @@
 import type { Plan } from "@lakubos/core";
 import { Form, NavLink } from "react-router";
 import { Icon, type IconName } from "../atoms/icon";
+import { RefreshButton } from "../molecules/refresh-button";
 
 const LINKS: Array<{ to: string; label: string; icon: IconName }> = [
   { to: "/dashboard", label: "Ringkasan", icon: "chart" },
@@ -32,15 +33,18 @@ export function SiteHeader({ storeName, plan }: { storeName: string; plan: Plan 
             </NavLink>
           ))}
         </nav>
-        <Form method="post" action="/logout" className="ml-auto">
-          <button
-            type="submit"
-            className="inline-flex cursor-pointer items-center gap-2 py-2 text-muted hover:text-ink"
-          >
-            <Icon name="logout" size={18} />
-            Keluar
-          </button>
-        </Form>
+        <div className="ml-auto flex items-center gap-5">
+          <RefreshButton />
+          <Form method="post" action="/logout">
+            <button
+              type="submit"
+              className="inline-flex cursor-pointer items-center gap-2 py-2 text-muted hover:text-ink"
+            >
+              <Icon name="logout" size={18} />
+              Keluar
+            </button>
+          </Form>
+        </div>
       </div>
     </header>
   );

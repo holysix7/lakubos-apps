@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { PLAN_LIMITS } from "@lakubos/core";
-import type { Catalog } from "@lakubos/schema";
-import { and, count, eq, ne } from "drizzle-orm";
+import type { CatalogPage } from "@lakubos/schema";
+import { and, count, eq, gt, ne, sql } from "drizzle-orm";
 import type { Db } from "./db.server";
-import { listProducts } from "./reports.server";
+import { selectProducts } from "./reports.server";
 import { products, stockMovements, stores } from "./schema.server";
 import { getEntitlement } from "./subscription.server";
 
@@ -18,20 +18,28 @@ export interface ProductInput {
   active: boolean;
 }
 
-/** null = sama dengan versi yang sudah dipunya HP, jadi tidak perlu dikirim ulang. */
-export async function getCatalog(
-  db: Db,
-  storeId: string,
-  knownVersion: string | null,
-): Promise<Catalog | null> {
-  const items = await listProducts(db, storeId);
-  items.sort((a, b) => (a.id < b.id ? -1 : 1));
-  const version = createHash("sha256").update(JSON.stringify(items)).digest("base64url");
-  return version === knownVersion ? null : { version, items };
+const CATALOG_PAGE = 200;
+
+/** Berubah kalau ada data, foto, atau stok produk yang berubah. Dihitung di Postgres supaya isinya tidak dimuat ke sini. */
+export async function getCatalogVersion(db: Db, storeId: string): Promise<string> {
+  const list = selectProducts(db).where(eq(products.storeId, storeId)).as("list");
+  const [row] = await db
+    .select({ version: sql<string | null>`md5(string_agg(md5(list::text), '' ORDER BY md5(list::text)))` })
+    .from(list);
+  return row?.version ?? "kosong";
+}
+
+export async function getCatalogPage(db: Db, storeId: string, after: string | null): Promise<CatalogPage> {
+  const items = await selectProducts(db)
+    .where(and(eq(products.storeId, storeId), after ? gt(products.id, after) : undefined))
+    .orderBy(products.id)
+    .limit(CATALOG_PAGE);
+  return { items, next: items.length === CATALOG_PAGE ? items.at(-1)!.id : null };
 }
 
 export async function getProduct(db: Db, storeId: string, id: string) {
-  return (await listProducts(db, storeId)).find((product) => product.id === id) ?? null;
+  const [product] = await selectProducts(db).where(and(eq(products.storeId, storeId), eq(products.id, id)));
+  return product ?? null;
 }
 
 /** `id` null = produk baru. `initialStock` cuma dipakai untuk produk baru. */

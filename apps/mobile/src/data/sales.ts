@@ -1,5 +1,5 @@
 import { calculateChange, calculateTotals, type Recap, type Totals } from "@lakubos/core";
-import { type Ctx, localDayRange, UserError } from "./context";
+import { ALL_ROWS, type Ctx, localDayRange, UserError } from "./context";
 import { enqueue } from "./outbox";
 import type { Product } from "./products";
 import { currentShift } from "./shifts";
@@ -183,10 +183,10 @@ export async function getSale(
   return { ...sale, items, canVoid };
 }
 
-export const listSales = (ctx: Ctx, day: Date) =>
+export const listSales = (ctx: Ctx, day: Date, page = ALL_ROWS) =>
   ctx.db.all<Sale>(
-    `${SALE} WHERE s.created_at >= ? AND s.created_at < ? ORDER BY s.created_at DESC`,
-    localDayRange(day),
+    `${SALE} WHERE s.created_at >= ? AND s.created_at < ? ORDER BY s.created_at DESC, s.id LIMIT ? OFFSET ?`,
+    [...localDayRange(day), page.limit, page.offset],
   );
 
 export interface DailyReport extends Omit<Recap, "storeName" | "dateText"> {

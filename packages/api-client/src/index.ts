@@ -1,11 +1,15 @@
 import {
+  type CatalogPage,
   type ChangePinResponse,
+  catalogPage,
   changePinResponse,
   type LoginRequest,
   type LoginResponse,
   type LogoutResponse,
   loginResponse,
   logoutResponse,
+  type ProductImageResponse,
+  productImageResponse,
   type StoreResponse,
   type SyncEvent,
   type SyncResponse,
@@ -74,8 +78,12 @@ export function createApiClient({
     /** Token lama ikut dikirim kalau ada, supaya HP yang sama tidak dianggap HP baru. */
     login: (input: LoginRequest): Promise<LoginResponse> => request("/api/login", loginResponse, input),
     logout: (): Promise<LogoutResponse> => request("/api/logout", logoutResponse, {}),
-    store: (catalogVersion: string | null): Promise<StoreResponse> =>
-      request(`/api/store?catalog=${encodeURIComponent(catalogVersion ?? "")}`, storeResponse),
+    store: (): Promise<StoreResponse> => request("/api/store", storeResponse),
+    /** `after` = `next` dari halaman sebelumnya. */
+    catalog: (after: string | null): Promise<CatalogPage> =>
+      request(`/api/catalog${after ? `?after=${after}` : ""}`, catalogPage),
+    setProductImage: (productId: string, image: string | null): Promise<ProductImageResponse> =>
+      request(`/api/products/${productId}/image`, productImageResponse, { image }),
     verifyPin: (staffId: string, pin: string): Promise<VerifyPinResponse> =>
       request("/api/pin/verify", verifyPinResponse, { staffId, pin }),
     changePin: (staffId: string, currentPin: string, newPin: string): Promise<ChangePinResponse> =>

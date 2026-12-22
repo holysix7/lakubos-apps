@@ -214,8 +214,11 @@ sequenceDiagram
     end
     API-->>App: Hasil per event
     App->>DB: Tandai SENT atau REJECTED
-    App->>API: GET /api/store + versi katalog di HP
-    API-->>App: Pengguna, paket, dan produk kalau ada yang berubah
+    App->>API: GET /api/store
+    API-->>App: Pengguna, paket, dan versi katalog
+    opt Versi katalog berubah
+        App->>API: GET /api/catalog, 200 produk per halaman
+    end
     O->>API: Minta data terbaru tiap 10 detik
     API-->>O: Omzet dan transaksi baru
 ```
@@ -235,7 +238,7 @@ Sync berjalan sendiri setelah HP masuk ke warung, yaitu:
 
 - setelah buka/tutup shift, transaksi, pembatalan, dan perubahan produk atau stok
 - tiap 1 menit, saat app dibuka, dan saat app kembali ke layar
-- saat owner menekan **Sync sekarang** di **Lainnya → Status sync**
+- saat tombol **Muat ulang** di kanan atas atau **Sync sekarang** di **Lainnya → Status sync** ditekan
 
 | Event           | Kapan dibuat                          | Yang dilakukan server                         |
 | --------------- | ------------------------------------- | --------------------------------------------- |
@@ -250,9 +253,17 @@ Bentuk tiap event ada di `packages/schema/src/index.ts`.
 
 **Produk dan stok yang turun ke HP:**
 
-- Server mengirim katalog lengkap cuma kalau isinya berubah sejak sync terakhir.
+- HP mengunduh katalog cuma kalau versinya berubah sejak sync terakhir, 200 produk per permintaan, lalu menerapkannya sekaligus.
 - Stok di HP = stok di server + perubahan di HP yang belum terkirim. Jadi penjualan offline tidak hilang.
 - Produk yang diubah di HP tapi belum terkirim tidak ditimpa. Kalau produk yang sama diubah di web dan HP, yang terakhir sampai ke server yang berlaku.
+
+**Foto produk (opsional):**
+
+- Produk tanpa foto memakai gambar default. Di HP, gambar default juga tampil kalau fotonya belum terunduh dan HP sedang offline.
+- Foto dikecilkan di HP atau browser sebelum dikirim, lalu dibuat ulang oleh server jadi WebP, sisi terpanjang 512 px. File asli tidak pernah disimpan, jadi metadata seperti lokasi GPS ikut hilang.
+- Server cuma menerima JPG, PNG, dan WebP, maksimal 8 MB dan 25 megapiksel, 200 foto per 15 menit per warung.
+- Isinya di tabel `product_images`, dan cuma bisa dibuka dengan sesi owner atau token HP warung itu. Kalau jumlahnya sudah besar, pindahkan ke object storage. Yang berubah cuma `apps/web/app/lib/images.server.ts`.
+- Mengirim foto butuh internet. Kalau gagal, produknya tetap tersimpan.
 
 **Yang tidak dikirim ke server:** rincian kas masuk/keluar, dan pengaturan HP. Data ini hilang kalau HP hilang.
 
@@ -353,19 +364,20 @@ Halaman di `protected` harus punya `loader`, supaya sesi tetap dicek saat pindah
 
 - `loader` mengisi data awal, jadi halaman langsung tampil dari server.
 - React Query mengambil alih cache itu dan menyegarkan omzet serta transaksi hari ini tiap 10 detik lewat `/live/*`. Tab yang tidak dilihat berhenti meminta data.
+- Daftar produk dan transaksi dibagi 20 baris per halaman. Halaman, urutan, dan pencarian ada di URL dan dikerjakan Postgres. Di HP, daftar dibaca dari SQLite 20 baris per 20 baris saat digulir. Pencarian produk jalan 300 ms setelah berhenti mengetik.
 - Halaman lain (produk, HP kasir) cukup pakai `loader` dan `action`. Jangan pakai React Query untuk data yang tidak perlu update sendiri.
 
 ## Database web
 
 Tabel didefinisikan di `apps/web/app/lib/schema.server.ts` dan dikelompokkan per schema Postgres:
 
-| Schema        | Tabel                                  |
-| ------------- | -------------------------------------- |
-| `identity`    | `stores`, `owners`, `staff`, `devices` |
-| `inventory`   | `products`, `stock_movements`          |
-| `pos`         | `shifts`, `sales`, `sale_items`        |
-| `billing`     | `subscriptions`                        |
-| `integration` | `sync_events`, `webhook_events`        |
+| Schema        | Tabel                                           |
+| ------------- | ----------------------------------------------- |
+| `identity`    | `stores`, `owners`, `staff`, `devices`          |
+| `inventory`   | `products`, `product_images`, `stock_movements` |
+| `pos`         | `shifts`, `sales`, `sale_items`                 |
+| `billing`     | `subscriptions`                                 |
+| `integration` | `sync_events`, `webhook_events`                 |
 
 - **Mengubah tabel**: edit file schema, jalankan `pnpm db:generate --name nama_perubahan`, cek SQL-nya di `apps/web/db/migrations`, lalu `pnpm db:migrate`. Migration yang sudah dirilis jangan diedit.
 - **Data contoh**: `pnpm db:seed` membuat ulang satu toko Pro dan satu toko Free. Toko lain tidak disentuh, dan cuma bisa ke database lokal. Akunnya ada di `apps/web/db/seed.ts`.

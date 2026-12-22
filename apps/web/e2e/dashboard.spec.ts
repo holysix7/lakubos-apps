@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createApiClient } from "@lakubos/api-client";
 import type { SyncEvent } from "@lakubos/schema";
 import { expect, test } from "@playwright/test";
+import sharp from "sharp";
 
 /** Event yang sama seperti yang dikirim HP kasir: dua produk, dua transaksi, satu dibatalkan. */
 function dayOfSales(): Array<SyncEvent> {
@@ -125,7 +126,7 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
 
   await page.getByRole("button", { name: "Reset PIN Siti" }).click();
   await expect(page.getByTestId("new-pin")).not.toHaveText(pin);
-  const siti = (await api.store(null)).staff.find((member) => member.username === "siti")!;
+  const siti = (await api.store()).staff.find((member) => member.username === "siti")!;
   expect(siti.pinVersion).toBe(2);
   await expect(api.verifyPin(siti.id, pin)).rejects.toMatchObject({ status: 403 });
   const newPin = await page.getByTestId("new-pin").innerText();
@@ -155,14 +156,82 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
   await page.getByLabel("Harga modal (Rp)").fill("3000");
   await page.getByLabel("Harga jual (Rp)").fill("5000");
   await page.getByLabel("Stok awal").fill("24");
+  const photo = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: "#c33" } })
+    .jpeg()
+    .toBuffer();
+  await page.getByLabel(/^Foto/).setInputFiles({ name: "teh.jpg", mimeType: "image/jpeg", buffer: photo });
+  await expect(page.getByRole("button", { name: "Hapus foto" })).toBeVisible();
   await page.getByRole("button", { name: "Simpan" }).click();
   await page.getByRole("link", { name: "Teh Botol" }).click();
   await page.getByLabel("Jumlah").fill("6");
   await page.getByRole("button", { name: "Ubah stok" }).click();
   await expect(page.getByText("Stok sekarang: 30")).toBeVisible();
-  const { catalog } = await api.store(null);
-  expect(catalog!.items.find((item) => item.name === "Teh Botol")).toMatchObject({ stock: 30, price: 5000 });
-  expect((await api.store(catalog!.version)).catalog).toBeNull();
+  const { items } = await api.catalog(null);
+  const { catalogVersion } = await api.store();
+
+  // Perubahan dari HP muncul setelah tombol muat ulang ditekan, tanpa membuka ulang halaman.
+  const stock = items.find((item) => item.name === "Teh Botol")!;
+  const createdAt = new Date().toISOString();
+  const move = {
+    id: randomUUID(),
+    productId: stock.id,
+    type: "PURCHASE" as const,
+    qty: 1,
+    note: "",
+    createdAt,
+  };
+  await page.getByRole("link", { name: "Produk", exact: true }).click();
+  const row = page.getByRole("row").filter({ hasText: "Teh Botol" });
+  await expect(row).toContainText("30");
+  await api.sync([{ id: randomUUID(), type: "STOCK_MOVED", payload: move }]);
+  await page.getByRole("button", { name: "Muat ulang" }).click();
+  await expect(row).toContainText("31");
+  await page.getByRole("link", { name: "Teh Botol" }).click();
+  expect(items.find((item) => item.name === "Teh Botol")).toMatchObject({ stock: 30, price: 5000 });
+  expect((await api.store()).catalogVersion).not.toBe(catalogVersion);
+
+  // Fotonya tampil di web, terkirim ke HP, dan tidak bisa dibuka tanpa login.
+  const { id: tehId, imageId } = items.find((item) => item.name === "Teh Botol")!;
+  const shown = page.locator(`img[src="/images/${imageId}"]`);
+  await expect(shown).toBeVisible();
+  expect(await shown.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(512);
+  const forPhone = (headers: Record<string, string>) => request.get(`/api/images/${imageId}`, { headers });
+  expect((await forPhone({})).status()).toBe(401);
+  expect((await forPhone({ Authorization: `Bearer ${token}` })).headers()["content-type"]).toBe("image/webp");
+  expect((await request.get(`/images/${imageId}`, { maxRedirects: 0 })).status()).toBe(302);
+  await expect(
+    api.setProductImage(tehId, Buffer.from("bukan foto").toString("base64")),
+  ).rejects.toMatchObject({
+    status: 400,
+  });
+  await page.getByRole("button", { name: "Hapus foto" }).click();
+  await page.getByRole("button", { name: "Simpan" }).click();
+  await expect(page.getByRole("link", { name: "Teh Botol" })).toBeVisible();
+  await expect(page.locator("main img")).toHaveCount(0);
+
+  // Daftar panjang dibagi per halaman, dan pencarian menjangkau semua halaman.
+  const many = Array.from({ length: 60 }, (_, i) => ({
+    id: randomUUID(),
+    type: "PRODUCT_SAVED" as const,
+    payload: { id: randomUUID(), sku: null, name: `Zat ${i + 1}`, price: 100, cost: 50, active: true },
+  }));
+  await api.sync(many);
+  await page.getByRole("button", { name: "Muat ulang" }).click();
+  await expect(page.getByText(/^1–20 dari 6\d$/)).toBeVisible();
+  await expect(page.getByRole("row")).toHaveCount(21);
+  await page.getByRole("link", { name: "Berikutnya" }).click();
+  await expect(page.getByText(/^21–40 dari 6\d$/)).toBeVisible();
+  // Mengetik empat huruf cuma sekali bertanya ke server, dan kembali ke halaman pertama.
+  const searches: Array<string> = [];
+  page.on("request", (sent) => {
+    const url = new URL(sent.url());
+    if (url.pathname.startsWith("/products") && url.searchParams.has("q")) searches.push(url.search);
+  });
+  await page.getByLabel("Cari produk").pressSequentially("teh ", { delay: 40 });
+  await expect(page.getByRole("row")).toHaveCount(2);
+  await expect(page.getByRole("link", { name: "Teh Botol" })).toBeVisible();
+  expect(searches).toHaveLength(1);
+  await expect(page.getByLabel("Cari produk")).toBeFocused();
 
   await page.getByRole("link", { name: "Transaksi" }).click();
   await expect(page.getByText("Batal: Salah input")).toBeVisible();
@@ -196,7 +265,7 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
 
   // HP keluar dari warung: tokennya langsung mati.
   await api.logout();
-  await expect(api.store(null)).rejects.toMatchObject({ status: 401 });
+  await expect(api.store()).rejects.toMatchObject({ status: 401 });
 
   // Sesi habis di tengah jalan: kembali ke halaman login, bukan diam dengan data lama.
   await page.context().clearCookies();

@@ -22,6 +22,13 @@
       "when": 1797924712171,
       "tag": "0002_hapus_kode_pairing",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797932107304,
+      "tag": "0003_foto_produk",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,22 @@
-import { and, count, desc, eq, gte, lt, max, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  lt,
+  max,
+  or,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import type { Store } from "./auth.server";
 import type { Db } from "./db.server";
-import { products, saleItems, sales, shifts, stockMovements } from "./schema.server";
+import { type ListParams, PAGE_SIZE, pageInfo } from "./list-params";
+import { productImages, products, saleItems, sales, shifts, stockMovements } from "./schema.server";
 
 /** Tanggal lokal toko, format YYYY-MM-DD. */
 export function storeToday(store: Store, now = Date.now()): string {
@@ -55,8 +70,8 @@ export async function dailySummary(db: Db, store: Store, day: string) {
   return { transactions, revenue, items, grossProfit: revenue - cost, top };
 }
 
-export function listSales(db: Db, store: Store, day: string) {
-  return db
+const salesOfDay = (db: Db, store: Store, day: string) =>
+  db
     .select({
       id: sales.id,
       number: sales.number,
@@ -70,12 +85,46 @@ export function listSales(db: Db, store: Store, day: string) {
     })
     .from(sales)
     .where(onDay(store, day))
-    .orderBy(desc(sales.createdAt));
-}
-export type SaleRow = Awaited<ReturnType<typeof listSales>>[number];
+    .$dynamic();
+export type SaleRow = Awaited<ReturnType<typeof salesOfDay>>[number];
 
-export function listProducts(db: Db, storeId: string) {
-  return db
+/** Semua transaksi sehari, untuk export. */
+export const listSales = (db: Db, store: Store, day: string) =>
+  salesOfDay(db, store, day).orderBy(desc(sales.createdAt));
+
+const SALE_SORT = {
+  number: sales.number,
+  createdAt: sales.createdAt,
+  cashierName: sales.cashierName,
+  status: sales.status,
+  total: sales.total,
+};
+export const SALE_SORTABLE = Object.keys(SALE_SORT);
+
+export async function pageOfSales(db: Db, store: Store, day: string, params: ListParams) {
+  const [row] = await db.select({ n: count() }).from(sales).where(onDay(store, day));
+  const info = pageInfo(params.page, row!.n);
+  const rows = await salesOfDay(db, store, day)
+    .orderBy(...order(SALE_SORT, params, [desc(sales.createdAt)]), sales.id)
+    .limit(PAGE_SIZE)
+    .offset((info.page - 1) * PAGE_SIZE);
+  return { rows, info };
+}
+
+function order(columns: Record<string, SQLWrapper>, { sort, desc: down }: ListParams, fallback: Array<SQL>) {
+  const column = sort ? columns[sort] : undefined;
+  if (!column) return fallback;
+  return [down ? sql`${column} DESC NULLS LAST` : sql`${column} ASC NULLS LAST`];
+}
+
+/** Dihitung per produk, jadi yang dijumlahkan cuma mutasi produk di halaman yang diminta. */
+const stock = sql<number>`(
+  SELECT COALESCE(SUM(m.qty), 0) FROM ${stockMovements} m
+  WHERE m.store_id = ${products.storeId} AND m.product_id = ${products.id}
+)`.mapWith(Number);
+
+export const selectProducts = (db: Db) =>
+  db
     .select({
       id: products.id,
       sku: products.sku,
@@ -83,18 +132,40 @@ export function listProducts(db: Db, storeId: string) {
       price: products.price,
       cost: products.cost,
       active: products.active,
-      stock: total(stockMovements.qty),
+      stock,
+      /** null = belum ada foto. */
+      imageId: productImages.id,
     })
     .from(products)
     .leftJoin(
-      stockMovements,
-      and(eq(stockMovements.storeId, products.storeId), eq(stockMovements.productId, products.id)),
+      productImages,
+      and(eq(productImages.storeId, products.storeId), eq(productImages.productId, products.id)),
     )
-    .where(eq(products.storeId, storeId))
-    .groupBy(products.storeId, products.id)
-    .orderBy(desc(products.active), products.name);
+    .$dynamic();
+export type ProductRow = Awaited<ReturnType<typeof selectProducts>>[number];
+
+const PRODUCT_SORT = {
+  name: products.name,
+  sku: products.sku,
+  cost: products.cost,
+  price: products.price,
+  stock,
+};
+export const PRODUCT_SORTABLE = Object.keys(PRODUCT_SORT);
+
+export async function pageOfProducts(db: Db, storeId: string, search: string, params: ListParams) {
+  const term = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+  const match = search ? or(ilike(products.name, term), ilike(products.sku, term)) : undefined;
+  const where = and(eq(products.storeId, storeId), match);
+  const [row] = await db.select({ n: count() }).from(products).where(where);
+  const info = pageInfo(params.page, row!.n);
+  const rows = await selectProducts(db)
+    .where(where)
+    .orderBy(...order(PRODUCT_SORT, params, [desc(products.active), asc(products.name)]), products.id)
+    .limit(PAGE_SIZE)
+    .offset((info.page - 1) * PAGE_SIZE);
+  return { rows, info };
 }
-export type ProductRow = Awaited<ReturnType<typeof listProducts>>[number];
 
 export function listShifts(db: Db, storeId: string) {
   return db

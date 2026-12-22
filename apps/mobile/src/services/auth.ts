@@ -7,6 +7,7 @@ import { requireNothingUnsent, wipeStore } from "../data/store";
 import { applySnapshot, findUser, hasLocalPin, savePin, type User, verifyPin } from "../data/users";
 import { api, pairedApi, rethrow } from "./api";
 import { deviceToken } from "./device-token";
+import { clearPhotoCache } from "./photo";
 import { syncNow } from "./sync";
 
 const NEEDS_INTERNET = "Butuh internet untuk ini. Cek koneksi, lalu coba lagi.";
@@ -87,10 +88,12 @@ export async function leaveStore(ctx: Ctx): Promise<void> {
   }
   await deviceToken.clear();
   await wipeStore(ctx, { discardUnsent: false });
+  await clearPhotoCache();
 }
 
 /** Untuk HP yang sudah dikeluarkan. Tidak ada lagi jalan mengirim datanya tanpa login ulang ke warung itu. */
 export async function forgetStore(ctx: Ctx): Promise<void> {
   await deviceToken.clear();
   await wipeStore(ctx, { discardUnsent: true });
+  await clearPhotoCache();
 }

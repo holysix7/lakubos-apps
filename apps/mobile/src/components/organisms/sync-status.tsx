@@ -1,8 +1,6 @@
 import type { outboxStatus } from "../../data/outbox";
-import { useAppMutation } from "../../hooks/use-app-mutation";
+import { useSyncNow } from "../../hooks/use-sync-now";
 import { dateText, timeText } from "../../lib/dates";
-import { useApp } from "../../providers/app-provider";
-import { syncNow } from "../../services/sync";
 import { Button } from "../atoms/button";
 import { Card } from "../atoms/card";
 import { Text } from "../atoms/text";
@@ -12,11 +10,7 @@ import { ScreenTemplate } from "../templates/screen-template";
 type Status = Awaited<ReturnType<typeof outboxStatus>>;
 
 export function SyncStatus({ status, lastSync }: { status: Status; lastSync: string | null }) {
-  const { ctx, refresh } = useApp();
-  const sync = useAppMutation(async () => {
-    await syncNow(ctx);
-    await refresh();
-  });
+  const sync = useSyncNow();
   return (
     <ScreenTemplate
       footer={

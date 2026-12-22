@@ -19,6 +19,13 @@ const STORE_ID = "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a01";
 const OWNER = { id: "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a02", username: "owner", name: "Fikri", role: "OWNER" };
 const SITI = { id: "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a03", username: "siti", name: "Siti", role: "CASHIER" };
 
+const PHOTO_ID = "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a05";
+/** PNG 1x1. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 /** Pengganti server di tes ini. Server aslinya dites di apps/web. */
 async function fakeServer(page: Page) {
   const server = {
@@ -30,6 +37,7 @@ async function fakeServer(page: Page) {
       { ...SITI, pin: "111111", pinVersion: 1, active: true, mustChangePin: true },
     ],
     synced: [] as Array<string>,
+    photos: [] as Array<string | null>,
     catalog: null as null | { version: string; items: Array<Record<string, unknown>> },
   };
   const snapshot = () => ({
@@ -53,7 +61,24 @@ async function fakeServer(page: Page) {
       return reply(200, { token: "token", staffId, mustChangePin, snapshot: snapshot() });
     }
     if (server.deviceRemoved) return reply(401, { error: "HP ini belum terhubung" });
-    if (path === "/api/store") return reply(200, { ...snapshot(), catalog: server.catalog });
+    if (path === "/api/store") {
+      return reply(200, { ...snapshot(), catalogVersion: server.catalog?.version ?? "kosong" });
+    }
+    if (path === "/api/catalog") {
+      // Dua per tiga katalog dulu, sisanya di halaman kedua.
+      const items = server.catalog?.items ?? [];
+      const cut = Math.ceil((items.length * 2) / 3);
+      const second = new URL(route.request().url()).searchParams.has("after");
+      if (second) return reply(200, { items: items.slice(cut), next: null });
+      return reply(200, { items: items.slice(0, cut), next: cut < items.length ? STORE_ID : null });
+    }
+    if (path.startsWith("/api/images/")) {
+      return route.fulfill({ contentType: "image/png", body: PNG });
+    }
+    if (path.endsWith("/image")) {
+      server.photos.push(body.image);
+      return reply(200, { imageId: body.image && PHOTO_ID });
+    }
     if (path === "/api/logout") {
       server.deviceRemoved = true;
       return reply(200, { ok: true });
@@ -216,7 +241,16 @@ test("akun yang dinonaktifkan owner langsung keluar setelah sync", async ({ page
 test("produk dari web muncul di HP, dan harga di bawah modal minta konfirmasi", async ({ page }) => {
   const server = await fakeServer(page);
   const id = "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a04";
-  const product = { id, sku: null, name: "Teh Botol", price: 5000, cost: 3000, active: true, stock: 30 };
+  const product = {
+    id,
+    sku: null,
+    name: "Teh Botol",
+    price: 5000,
+    cost: 3000,
+    active: true,
+    stock: 30,
+    imageId: null,
+  };
   server.catalog = { version: "v1", items: [product] };
   await page.goto("/");
   await fillLogin(page, "owner", "123456");
@@ -252,7 +286,7 @@ test("keluar dari warung mengosongkan HP, tapi tidak saat ada data yang belum am
   await expect.poll(() => server.synced).toContain("SHIFT_CLOSED");
   server.online = false;
   await button(page, "Keluar dari warung").click();
-  await expect.poll(() => dialogs.at(-1)).toContain("Tidak bisa terhubung");
+  await expect.poll(() => dialogs.at(-1)).toMatch(/Tidak bisa terhubung|Butuh internet/);
 
   server.online = true;
   await button(page, "Keluar dari warung").click();
@@ -261,4 +295,88 @@ test("keluar dari warung mengosongkan HP, tapi tidak saat ada data yang belum am
   await page.reload();
   await fillLogin(page, "owner", "123456");
   await expect(text(page, "Halo, Fikri")).toBeVisible();
+});
+
+test("foto produk boleh kosong, dikirim saat disimpan, dan produk aman kalau fotonya gagal", async ({
+  page,
+}) => {
+  const server = await loginOwner(page);
+  await addProduct(page, { name: "Tanpa Foto", cost: "1000", price: "2000", stock: "3" });
+  expect(server.photos).toEqual([]);
+
+  const choose = async () => {
+    const chooser = page.waitForEvent("filechooser");
+    await button(page, "Pilih dari galeri").click();
+    await (await chooser).setFiles({ name: "foto.png", mimeType: "image/png", buffer: PNG });
+    await expect(button(page, "Hapus foto")).toBeVisible();
+  };
+  await button(page, /^Tanpa Foto/).click();
+  await choose();
+  await button(page, "Simpan").click();
+  await expect.poll(() => server.photos.length).toBe(1);
+  // Yang dikirim JPEG hasil kompres, bukan file PNG aslinya.
+  expect(server.photos[0]).toMatch(/^\/9j\//);
+
+  let message = "";
+  page.on("dialog", (dialog) => {
+    message = dialog.message();
+    void dialog.accept();
+  });
+  await expect(button(page, "Tambah produk")).toBeVisible();
+  await button(page, "Tambah produk").click();
+  await choose();
+  await input(page, "Nama produk").fill("Offline");
+  await input(page, "Harga jual (Rp)").fill("2000");
+  server.online = false;
+  await button(page, "Simpan").click();
+  await expect(button(page, /^Offline/)).toBeVisible();
+  expect(message).toContain("Produk tersimpan, fotonya belum");
+});
+
+test("tombol muat ulang mengambil produk terbaru dan memberi tahu kalau offline", async ({ page }) => {
+  const server = await loginOwner(page);
+  await openTab(page, "Produk");
+  await expect(text(page, "Belum ada produk.")).toBeVisible();
+  const id = "0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f0a04";
+  const product = { id, sku: null, name: "Teh Botol", price: 5000, cost: 3000, active: true, stock: 30 };
+  server.catalog = { version: "v1", items: [{ ...product, imageId: null }] };
+  await button(page, "Muat ulang").click();
+  await expect(button(page, /^Teh Botol/)).toBeVisible();
+
+  let message = "";
+  page.on("dialog", (dialog) => {
+    message = dialog.message();
+    void dialog.accept();
+  });
+  server.online = false;
+  await button(page, "Muat ulang").click();
+  await expect.poll(() => message).toContain("Tidak bisa terhubung");
+});
+
+test("produk yang banyak dimuat bertahap saat digulir", async ({ page }) => {
+  const server = await fakeServer(page);
+  const items = Array.from({ length: 70 }, (_, i) => ({
+    id: `0b0e7a52-5a43-4c5c-9f0e-6f1f3c1f1${String(i).padStart(3, "0")}`,
+    sku: null,
+    name: `Barang ${String(i + 1).padStart(3, "0")}`,
+    price: 1000,
+    cost: 500,
+    active: true,
+    stock: 5,
+    imageId: null,
+  }));
+  server.catalog = { version: "v1", items };
+  await page.goto("/");
+  await fillLogin(page, "owner", "123456");
+  await openTab(page, "Produk");
+  await expect(button(page, /^Barang 001/)).toBeVisible();
+  await expect(page.getByText("Barang 070")).toHaveCount(0);
+  await button(page, /^Barang 003/).hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, 2500);
+    await expect(button(page, /^Barang 070/)).toBeVisible({ timeout: 300 });
+  }).toPass({ timeout: 15_000 });
+  await input(page, "Cari di daftar produk").pressSequentially("ng 042", { delay: 40 });
+  await expect(button(page, /^Barang 070/)).toHaveCount(0);
+  await expect(button(page, /^Barang 042/)).toBeVisible();
 });

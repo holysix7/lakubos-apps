@@ -37,6 +37,10 @@ const isoTime = customType<{ data: string; driverData: string }>({
   dataType: () => "timestamp (3) with time zone",
   fromDriver: (value) => new Date(value).toISOString(),
 });
+const bytes = customType<{ data: Buffer; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (value) => Buffer.from(value),
+});
 /** bigint, karena rupiah gampang lewat batas integer (2,1 miliar). */
 const big = () => bigint({ mode: "number" });
 const storeId = () =>
@@ -139,6 +143,26 @@ export const products = inventory.table(
     active: boolean().notNull(),
   },
   (t) => [primaryKey({ columns: [t.storeId, t.id] })],
+);
+
+/** Dipisah dari `products` supaya daftar produk tidak ikut memuat isi gambarnya. */
+export const productImages = inventory.table(
+  "product_images",
+  {
+    storeId: uuid().notNull(),
+    productId: uuid().notNull(),
+    /** Berganti tiap foto diganti, jadi HP dan browser boleh menyimpan gambarnya selamanya. */
+    id: uuid().notNull().unique(),
+    /** WebP hasil kompres server, bukan file asli dari pengguna. */
+    data: bytes().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.storeId, t.productId] }),
+    foreignKey({
+      columns: [t.storeId, t.productId],
+      foreignColumns: [products.storeId, products.id],
+    }).onDelete("cascade"),
+  ],
 );
 
 export const shifts = pos.table(

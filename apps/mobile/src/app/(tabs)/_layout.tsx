@@ -2,6 +2,7 @@ import { can } from "@lakubos/core";
 import { Tabs } from "expo-router/js-tabs";
 import type { ColorValue } from "react-native";
 import { Icon, type IconName } from "../../components/atoms/icon";
+import { RefreshButton } from "../../components/organisms/refresh-button";
 import { useHeaderStyle } from "../../hooks/use-header-style";
 import { useApp } from "../../providers/app-provider";
 
@@ -18,6 +19,7 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         ...header,
+        headerRight: () => <RefreshButton />,
         sceneStyle: { backgroundColor: background },
         tabBarActiveTintColor: ink,
         tabBarInactiveTintColor: muted,

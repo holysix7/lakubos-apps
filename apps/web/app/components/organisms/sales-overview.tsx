@@ -6,12 +6,13 @@ import { PageTitle } from "../atoms/heading";
 import { Icon } from "../atoms/icon";
 import { Input } from "../atoms/input";
 import { LiveStatus } from "../molecules/live-status";
+import { Pagination } from "../molecules/pagination";
 import { SalesTable } from "./sales-table";
 
-export function SalesOverview({ storeId, day }: { storeId: string; day: string }) {
-  const query = useQuery(salesQuery(storeId, day));
+export function SalesOverview({ storeId, query: params }: { storeId: string; query: string }) {
+  const query = useQuery(salesQuery(storeId, params));
   if (!query.data) return null;
-  const { sales, offset, canExport, isToday } = query.data;
+  const { day, sales, info, offset, canExport, isToday } = query.data;
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -36,6 +37,7 @@ export function SalesOverview({ storeId, day }: { storeId: string; day: string }
       </div>
       {isToday && <LiveStatus query={query} offset={offset} />}
       <SalesTable sales={sales} offset={offset} />
+      <Pagination {...info} />
     </div>
   );
 }

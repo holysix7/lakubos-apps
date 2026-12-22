@@ -185,6 +185,7 @@ describe("akses dan paket", () => {
   it("pencarian memperlakukan % sebagai huruf biasa, SKU tidak boleh dobel", async () => {
     expect(await listProducts(ctx, "%")).toHaveLength(0);
     expect(await listProducts(ctx, "kop")).toHaveLength(1);
+    expect(await listProducts(ctx, "", true, { limit: 50, offset: 1 })).toHaveLength(0);
     await expect(
       saveProduct(ctx, owner.id, { sku: "899", name: "Teh", price: 1000, cost: 0, active: true }),
     ).rejects.toThrow("sudah dipakai");
@@ -227,6 +228,7 @@ describe("sync", () => {
     cost: 2000,
     active: true,
     stock: 7,
+    imageId: null as string | null,
     ...over,
   });
 
@@ -235,6 +237,13 @@ describe("sync", () => {
     await applyCatalog(ctx, { version: "v1", items: [teh] });
     expect(await getProduct(ctx, teh.id)).toMatchObject({ name: "Teh", stock: 7, active: 1, sku: "111" });
     expect(await getSetting(ctx, "catalogVersion")).toBe("v1");
+    const imageId = ctx.uuid();
+    await applyCatalog(ctx, { version: "v1", items: [{ ...teh, imageId }] });
+    expect((await getProduct(ctx, teh.id))?.image_id).toBe(imageId);
+    // Mengubah data produk di HP tidak menghilangkan fotonya.
+    await saveProduct(ctx, owner.id, { ...teh, sku: "111", name: "Teh" });
+    expect((await getProduct(ctx, teh.id))?.image_id).toBe(imageId);
+    await pushOutbox(ctx, accept);
     await openShift(ctx, cashier.id, 0);
     await sell(1, ctx.uuid(), { lines: [{ productId: teh.id, qty: 2 }], shownTotal: 8000 });
     expect((await getProduct(ctx, teh.id))?.stock).toBe(5);

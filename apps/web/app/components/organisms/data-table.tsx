@@ -1,6 +1,7 @@
 import {
   type ColumnDef,
   createSortedRowModel,
+  type OnChangeFn,
   rowSortingFeature,
   type SortingState,
   sortFns,
@@ -20,7 +21,6 @@ const features = tableFeatures({
 // biome-ignore lint/suspicious/noExplicitAny: tipe nilai tiap kolom memang berbeda
 export type Column<Row extends object> = ColumnDef<typeof features, Row, any>;
 
-const NO_SORT: SortingState = [];
 const ARIA_SORT = { asc: "ascending", desc: "descending" } as const;
 
 /** Tabel yang bisa diurutkan. Kolom di `numeric` rata kanan. `columns` harus konstanta di luar komponen. */
@@ -29,20 +29,25 @@ export function DataTable<Row extends { id: string }>({
   data,
   empty,
   numeric = [],
-  initialSort = NO_SORT,
+  serverSort,
 }: {
   columns: Array<Column<Row>>;
   data: Array<Row>;
   empty: string;
   numeric?: ReadonlyArray<string>;
-  initialSort?: SortingState;
+  /** Isi kalau datanya cuma satu halaman, jadi pengurutannya harus dikerjakan server. */
+  serverSort?: { sorting: SortingState; onSortingChange: OnChangeFn<SortingState> };
 }) {
   const table = useTable({
     features,
     columns,
     data,
     getRowId: (row) => row.id,
-    initialState: { sorting: initialSort },
+    ...(serverSort && {
+      state: { sorting: serverSort.sorting },
+      onSortingChange: serverSort.onSortingChange,
+      manualSorting: true,
+    }),
   });
   const align = (id: string) => (numeric.includes(id) ? "text-right tabular-nums" : "text-left");
 

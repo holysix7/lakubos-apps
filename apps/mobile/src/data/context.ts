@@ -7,6 +7,13 @@ export interface Db {
   first<T>(sql: string, params?: Array<Param>): Promise<T | null>;
 }
 
+/** Potongan daftar. Tanpa ini, semua barisnya diambil. */
+export interface Page {
+  limit: number;
+  offset: number;
+}
+export const ALL_ROWS: Page = { limit: -1, offset: 0 };
+
 export interface Ctx {
   /** Buat baca data. Semua penulisan lewat tx(). */
   db: Db;

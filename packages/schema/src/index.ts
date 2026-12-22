@@ -138,15 +138,15 @@ export const storeSnapshot = z.object({
 });
 export type StoreSnapshot = z.infer<typeof storeSnapshot>;
 
-export const catalog = z.object({
-  /** Sidik jari isi katalog. HP mengirimnya balik supaya server tahu katalognya masih sama. */
-  version: z.string(),
-  items: z.array(productPayload.extend({ stock: z.number().int() })),
+/** Produk diunduh bertahap, diurutkan menurut ID. `next` null = sudah habis. */
+export const catalogPage = z.object({
+  items: z.array(productPayload.extend({ stock: z.number().int(), imageId: id.nullable() })),
+  next: id.nullable(),
 });
-export type Catalog = z.infer<typeof catalog>;
+export type CatalogPage = z.infer<typeof catalogPage>;
 
-/** Jawaban tiap sync. `catalog` null = tidak ada yang berubah sejak versi yang dipunya HP. */
-export const storeResponse = storeSnapshot.extend({ catalog: catalog.nullable() });
+/** Jawaban tiap sync. Kalau `catalogVersion` beda dengan yang dipunya HP, HP mengunduh ulang katalognya. */
+export const storeResponse = storeSnapshot.extend({ catalogVersion: z.string() });
 export type StoreResponse = z.infer<typeof storeResponse>;
 
 export const loginRequest = z.object({
@@ -167,6 +167,11 @@ export const loginResponse = z.object({
   snapshot: storeSnapshot,
 });
 export type LoginResponse = z.infer<typeof loginResponse>;
+
+/** Foto dalam base64. null = hapus foto. */
+export const productImageRequest = z.object({ image: z.base64().min(1).nullable() });
+export const productImageResponse = z.object({ imageId: id.nullable() });
+export type ProductImageResponse = z.infer<typeof productImageResponse>;
 
 export const logoutResponse = z.object({ ok: z.literal(true) });
 export type LogoutResponse = z.infer<typeof logoutResponse>;

@@ -1,4 +1,5 @@
-import { ApiError } from "@lakubos/api-client";
+import { type ApiClient, ApiError } from "@lakubos/api-client";
+import type { CatalogPage } from "@lakubos/schema";
 import { type Ctx, UserError } from "../data/context";
 import { pushOutbox } from "../data/outbox";
 import { applyCatalog } from "../data/products";
@@ -23,11 +24,13 @@ async function run(ctx: Ctx): Promise<void> {
   const client = api(token);
   try {
     await pushOutbox(ctx, client.sync);
-    const { catalog, ...snapshot } = await client.store(await getSetting(ctx, "catalogVersion"));
+    const { catalogVersion, ...snapshot } = await client.store();
+    const outdated = catalogVersion !== (await getSetting(ctx, "catalogVersion"));
+    const items = outdated ? await downloadCatalog(client) : [];
     // HP bisa login ulang selagi sync lama masih jalan. Jawaban untuk token lama diabaikan.
     if ((await deviceToken.get()) !== token) return;
     await applySnapshot(ctx, snapshot);
-    if (catalog) await applyCatalog(ctx, catalog);
+    if (outdated) await applyCatalog(ctx, { version: catalogVersion, items });
     await saveServerEntitlement(ctx, snapshot.entitlement);
     await setSetting(ctx, "lastSyncAt", ctx.now().toISOString());
   } catch (error) {
@@ -39,4 +42,16 @@ async function run(ctx: Ctx): Promise<void> {
     }
     rethrow(error, "Tidak bisa terhubung ke server. Data tetap aman di HP.");
   }
+}
+
+/** Diunduh per halaman, tapi diterapkan sekaligus supaya kasir tidak melihat katalog setengah jadi. */
+async function downloadCatalog(client: ApiClient): Promise<CatalogPage["items"]> {
+  const items: CatalogPage["items"] = [];
+  let after: string | null = null;
+  do {
+    const page: CatalogPage = await client.catalog(after);
+    items.push(...page.items);
+    after = page.next;
+  } while (after);
+  return items;
 }

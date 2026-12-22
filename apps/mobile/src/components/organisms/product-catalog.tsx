@@ -3,7 +3,8 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { FlatList, View } from "react-native";
 import { findBySku, listProducts, type Product } from "../../data/products";
-import { useLocalQuery } from "../../hooks/use-local-query";
+import { useDebounced } from "../../hooks/use-debounced";
+import { useLocalPages } from "../../hooks/use-local-pages";
 import { showError } from "../../lib/show-error";
 import { useApp } from "../../providers/app-provider";
 import { Button } from "../atoms/button";
@@ -18,10 +19,13 @@ const NO_PRODUCTS = "Belum ada produk. Owner atau admin bisa menambahkannya di t
 
 export function ProductCatalog() {
   const { ctx, cart, setQty } = useApp();
-  const [search, setSearch] = useState("");
+  const [typed, setTyped] = useState("");
+  const search = useDebounced(typed);
   const [scanning, setScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState("");
-  const { data: products } = useLocalQuery(["products", "active", search], (c) => listProducts(c, search));
+  const { rows: products, loadMore } = useLocalPages(["products", "active", search], (c, page) =>
+    listProducts(c, search, false, page),
+  );
 
   const qtyOf = (id: string) => cart.find((line) => line.product.id === id)?.qty ?? 0;
   const count = cart.reduce((sum, line) => sum + line.qty, 0);
@@ -47,8 +51,8 @@ export function ProductCatalog() {
           <Input
             accessibilityLabel="Cari produk"
             placeholder="Cari nama atau barcode"
-            value={search}
-            onChangeText={setSearch}
+            value={typed}
+            onChangeText={setTyped}
             className="flex-1"
           />
           <Button
@@ -67,6 +71,7 @@ export function ProductCatalog() {
       <FlatList
         data={products ?? []}
         numColumns={2}
+        onEndReached={loadMore}
         keyExtractor={(product) => product.id}
         keyboardShouldPersistTaps="handled"
         columnWrapperClassName="gap-2.5"

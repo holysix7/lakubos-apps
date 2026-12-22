@@ -22,10 +22,10 @@ export const dashboardQuery = (storeId: string) =>
     refetchInterval: REFRESH_MS,
   });
 
-export const salesQuery = (storeId: string, day: string) =>
+export const salesQuery = (storeId: string, query: string) =>
   queryOptions({
-    queryKey: ["sales", storeId, day],
-    queryFn: ({ signal }) => fetchLive<SalesData>(`/live/sales?day=${day}`, signal),
+    queryKey: ["sales", storeId, query],
+    queryFn: ({ signal }) => fetchLive<SalesData>(`/live/sales?${query}`, signal),
     // Transaksi hari yang sudah lewat jarang berubah, cukup disegarkan saat tab dibuka lagi.
-    refetchInterval: (query) => (query.state.data?.isToday ? REFRESH_MS : false),
+    refetchInterval: ({ state }) => (state.data?.isToday ? REFRESH_MS : false),
   });

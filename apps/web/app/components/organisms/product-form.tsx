@@ -1,7 +1,9 @@
 import { Form, useNavigation } from "react-router";
 import type { ProductRow } from "~/lib/reports.server";
 import { Button } from "../atoms/button";
+import { imageUrl } from "../atoms/product-image";
 import { Field, SelectField } from "../molecules/field";
+import { PhotoField } from "../molecules/photo-field";
 
 const NUMBER = { type: "number", inputMode: "numeric", min: 0, step: 1 } as const;
 
@@ -10,6 +12,7 @@ export function ProductForm({ product }: { product: ProductRow | null }) {
   return (
     <Form
       method="post"
+      encType="multipart/form-data"
       className="grid gap-4"
       onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
@@ -18,6 +21,7 @@ export function ProductForm({ product }: { product: ProductRow | null }) {
       }}
     >
       <input type="hidden" name="intent" value="save" />
+      <PhotoField current={imageUrl(product?.imageId ?? null)} />
       <Field label="Nama produk" name="name" defaultValue={product?.name} maxLength={120} required />
       <Field
         label="SKU atau barcode (boleh kosong)"

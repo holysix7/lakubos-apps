@@ -2,15 +2,18 @@ import { parseRupiah } from "@lakubos/core";
 import { router } from "expo-router";
 import { useState } from "react";
 import { z } from "zod";
+import { UserError } from "../../data/context";
 import { type Product, saveProduct } from "../../data/products";
 import { useAppForm } from "../../hooks/use-app-form";
 import { useAppMutation } from "../../hooks/use-app-mutation";
-import { confirm } from "../../lib/dialog";
+import { confirm, notify } from "../../lib/dialog";
 import { useApp } from "../../providers/app-provider";
+import { uploadPhoto } from "../../services/photo";
 import { Button } from "../atoms/button";
 import { Choices } from "../molecules/choices";
 import { ScreenTemplate } from "../templates/screen-template";
 import { BarcodeScanner } from "./barcode-scanner";
+import { type PhotoChange, PhotoField } from "./photo-field";
 import { StockForm } from "./stock-form";
 
 const schema = z.object({
@@ -31,9 +34,10 @@ const STATUS = [
 export function ProductForm({ product }: { product: Product | null }) {
   const { ctx, user } = useApp();
   const [scanning, setScanning] = useState(false);
+  const [photo, setPhoto] = useState<PhotoChange>();
   const save = useAppMutation(
-    (values: Values) =>
-      saveProduct(ctx, user!.id, {
+    async (values: Values) => {
+      const id = await saveProduct(ctx, user!.id, {
         id: product?.id,
         name: values.name,
         sku: values.sku,
@@ -41,7 +45,14 @@ export function ProductForm({ product }: { product: Product | null }) {
         cost: values.cost,
         active: values.status === "active",
         initialStock: parseRupiah(values.stock),
-      }),
+      });
+      if (photo === undefined) return;
+      // Produknya sudah tersimpan, jadi foto yang gagal tidak boleh membuat pengguna menyimpan dua kali.
+      await uploadPhoto(ctx, user!.id, id, photo).catch((error: unknown) => {
+        const reason = error instanceof UserError ? error.message : "Ada yang salah.";
+        notify("Produk tersimpan, fotonya belum", `${reason} Buka produknya lagi untuk mengulang fotonya.`);
+      });
+    },
     { sync: true, onSuccess: () => router.back() },
   );
 
@@ -65,6 +76,7 @@ export function ProductForm({ product }: { product: Product | null }) {
     <ScreenTemplate
       footer={<Button title="Simpan" onPress={() => void form.handleSubmit()} disabled={save.busy} />}
     >
+      <PhotoField imageId={product?.image_id ?? null} value={photo} onChange={setPhoto} />
       <form.AppField name="name">
         {(field) => <field.TextField label="Nama produk" maxLength={120} />}
       </form.AppField>

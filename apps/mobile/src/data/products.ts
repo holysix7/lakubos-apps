@@ -1,6 +1,6 @@
 import { PLAN_LIMITS } from "@lakubos/core";
-import type { Catalog, SyncEvent } from "@lakubos/schema";
-import { type Ctx, type Db, UserError } from "./context";
+import type { CatalogPage, SyncEvent } from "@lakubos/schema";
+import { ALL_ROWS, type Ctx, type Db, UserError } from "./context";
 import { enqueue } from "./outbox";
 import { getPlan, putSetting } from "./settings";
 import { requirePermission } from "./users";
@@ -13,6 +13,8 @@ export interface Product {
   cost: number;
   stock: number;
   active: number;
+  /** null = pakai gambar default. */
+  image_id: string | null;
 }
 
 export interface ProductInput {
@@ -27,12 +29,17 @@ export interface ProductInput {
   initialStock?: number;
 }
 
-export function listProducts(ctx: Ctx, search = "", includeInactive = false): Promise<Array<Product>> {
+export function listProducts(
+  ctx: Ctx,
+  search = "",
+  includeInactive = false,
+  page = ALL_ROWS,
+): Promise<Array<Product>> {
   const term = `%${search.trim().replace(/[\\%_]/g, "\\$&")}%`;
   return ctx.db.all<Product>(
     `SELECT * FROM products WHERE (name LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\') AND (active = 1 OR ?)
-     ORDER BY active DESC, name COLLATE NOCASE`,
-    [term, term, Number(includeInactive)],
+     ORDER BY active DESC, name COLLATE NOCASE, id LIMIT ? OFFSET ?`,
+    [term, term, Number(includeInactive), page.limit, page.offset],
   );
 }
 
@@ -139,6 +146,18 @@ async function changeStock(
   await enqueue(ctx, db, { type: "STOCK_MOVED", payload: { id, productId, type, qty, note, createdAt } });
 }
 
+export async function requireProductManager(ctx: Ctx, actorId: string): Promise<void> {
+  await requirePermission(ctx.db, actorId, "product:manage");
+}
+
+export const saveImageId = (ctx: Ctx, productId: string, imageId: string | null) =>
+  ctx.tx((db) => db.run("UPDATE products SET image_id = ? WHERE id = ?", [imageId, productId]));
+
+export interface Catalog {
+  version: string;
+  items: CatalogPage["items"];
+}
+
 /** Samakan produk dan stok dengan server. Perubahan di HP yang belum terkirim tetap dipertahankan. */
 export async function applyCatalog(ctx: Ctx, { version, items }: Catalog): Promise<void> {
   await ctx.tx(async (db) => {
@@ -150,6 +169,7 @@ export async function applyCatalog(ctx: Ctx, { version, items }: Catalog): Promi
         ...item,
         sku: item.sku || null,
         active: Number(item.active),
+        image_id: item.imageId,
         stock: item.stock + (stockDelta.get(item.id) ?? 0),
       }))
       .filter((next) => {
@@ -167,17 +187,19 @@ export async function applyCatalog(ctx: Ctx, { version, items }: Catalog): Promi
       const sku = usedSkus.has(p.sku) ? null : p.sku;
       if (sku) usedSkus.add(sku);
       await db.run(
-        `INSERT INTO products (id, sku, name, price, cost, stock, active) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO products (id, sku, name, price, cost, stock, active, image_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET sku = excluded.sku, name = excluded.name, price = excluded.price,
-           cost = excluded.cost, stock = excluded.stock, active = excluded.active`,
-        [p.id, sku, p.name, p.price, p.cost, p.stock, p.active],
+           cost = excluded.cost, stock = excluded.stock, active = excluded.active,
+           image_id = excluded.image_id`,
+        [p.id, sku, p.name, p.price, p.cost, p.stock, p.active, p.image_id],
       );
     }
     await putSetting(db, "catalogVersion", version);
   });
 }
 
-const PRODUCT_FIELDS = ["sku", "name", "price", "cost", "stock", "active"] as const;
+const PRODUCT_FIELDS = ["sku", "name", "price", "cost", "stock", "active", "image_id"] as const;
 
 /** Perubahan yang masih antre di HP, jadi belum terhitung di angka server. */
 async function pendingChanges(db: Db) {

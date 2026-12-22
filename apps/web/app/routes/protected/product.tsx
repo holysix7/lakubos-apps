@@ -6,6 +6,13 @@ import { ProductForm } from "~/components/organisms/product-form";
 import { StockForm } from "~/components/organisms/stock-form";
 import { storeContext } from "~/lib/auth.server";
 import { getDb } from "~/lib/db.server";
+import {
+  compressImage,
+  ImageError,
+  MAX_UPLOAD_BYTES,
+  readLimited,
+  setProductImage,
+} from "~/lib/images.server";
 import { changeStock, getProduct, ProductError, saveProduct } from "~/lib/products.server";
 import type { Route } from "./+types/product";
 
@@ -50,10 +57,13 @@ const input = z.discriminatedUnion("intent", [
 export async function action({ request, context, params }: Route.ActionArgs) {
   const { id: storeId } = context.get(storeContext);
   const id = productId(params.id);
-  const parsed = input.safeParse(Object.fromEntries(await request.formData()));
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Data belum lengkap" };
-  const values = parsed.data;
   try {
+    const form = await (await readLimited(request, MAX_UPLOAD_BYTES + 64 * 1024)).formData();
+    const photo = form.get("photo");
+    const removePhoto = form.get("removePhoto") === "1";
+    const parsed = input.safeParse(Object.fromEntries(form));
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Data belum lengkap" };
+    const values = parsed.data;
     if (values.intent === "stock") {
       if (!id) return { error: "Simpan produknya dulu" };
       await changeStock(
@@ -67,9 +77,15 @@ export async function action({ request, context, params }: Route.ActionArgs) {
     }
     const { name, sku, cost, price, status, stock } = values;
     const product = { name, sku: sku || null, cost, price, active: status === "active" };
-    await saveProduct(getDb(), storeId, id, product, stock);
+    // Fotonya dicek dulu, supaya produk tidak terlanjur tersimpan kalau fotonya rusak.
+    const image =
+      photo instanceof File && photo.size > 0
+        ? await compressImage(storeId, Buffer.from(await photo.arrayBuffer()))
+        : null;
+    const savedId = await saveProduct(getDb(), storeId, id, product, stock);
+    if (image || removePhoto) await setProductImage(getDb(), storeId, savedId, image);
   } catch (error) {
-    if (error instanceof ProductError) return { error: error.message };
+    if (error instanceof ProductError || error instanceof ImageError) return { error: error.message };
     throw error;
   }
   throw redirect("/products");

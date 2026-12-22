@@ -2,11 +2,27 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import sharp, { type SharpOptions } from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loginOwner, registerOwner, type Store } from "~/lib/auth.server";
 import type { Db } from "~/lib/db.server";
-import { changeStock, getCatalog, getProduct, saveProduct } from "~/lib/products.server";
-import { dailySummary, listProducts, listSales, parseDay, salesCsv } from "~/lib/reports.server";
+import { compressImage, ImageError, imageResponse, readLimited, setProductImage } from "~/lib/images.server";
+import { parseListParams } from "~/lib/list-params";
+import {
+  changeStock,
+  getCatalogPage,
+  getCatalogVersion,
+  getProduct,
+  saveProduct,
+} from "~/lib/products.server";
+import {
+  dailySummary,
+  listSales,
+  pageOfProducts,
+  pageOfSales,
+  parseDay,
+  salesCsv,
+} from "~/lib/reports.server";
 import { devices, products, stores, webhookEvents } from "~/lib/schema.server";
 import {
   addStaff,
@@ -170,18 +186,17 @@ describe("produk dari web", () => {
 
   it("tambah, ubah, dan stok digabung dengan penjualan dari HP", async () => {
     const id = await saveProduct(db, store.id, null, teh, 10);
-    const first = (await getCatalog(db, store.id, null))!;
-    expect(first.items).toMatchObject([{ id, name: "Teh", stock: 10 }]);
-    expect(await getCatalog(db, store.id, first.version)).toBeNull();
+    const version = await getCatalogVersion(db, store.id);
+    expect((await getCatalogPage(db, store.id, null)).items).toMatchObject([{ id, name: "Teh", stock: 10 }]);
+    expect(await getCatalogVersion(db, store.id)).toBe(version);
 
     await saveProduct(db, store.id, id, { ...teh, price: 4500 }, 99);
     await changeStock(db, store.id, id, 5, "");
     await changeStock(db, store.id, id, -1, "Pecah");
     const items = [{ id: randomUUID(), productId: id, name: "Teh", price: 4000, cost: 2000, qty: 3 }];
     await applyEvents(db, device, [sale({ items, discount: 0, total: 12000, paid: 12000 })]);
-    expect((await getCatalog(db, store.id, first.version))?.items).toMatchObject([
-      { price: 4500, stock: 11 },
-    ]);
+    expect(await getCatalogVersion(db, store.id)).not.toBe(version);
+    expect((await getCatalogPage(db, store.id, null)).items).toMatchObject([{ price: 4500, stock: 11 }]);
   });
   it("tolak SKU dobel, produk warung lain, dan lewat batas Free", async () => {
     const id = await saveProduct(db, store.id, null, teh);
@@ -201,6 +216,131 @@ describe("produk dari web", () => {
     await expect(saveProduct(db, store.id, null, { ...teh, sku: null })).rejects.toThrow("Paket Free");
     await saveProduct(db, store.id, id, { ...teh, active: false });
     await saveProduct(db, store.id, null, { ...teh, sku: null });
+  });
+});
+
+describe("daftar per halaman", () => {
+  const list = (page: number, sort: string | null = null, desc = false) => ({ page, sort, desc });
+
+  it("produk: tidak ada yang dobel atau hilang, urut di server, dan bisa dicari", async () => {
+    const rows = Array.from({ length: 430 }, (_, i) => ({
+      storeId: store.id,
+      id: randomUUID(),
+      sku: i === 7 ? "50%" : null,
+      name: `Barang ${String(i).padStart(3, "0")}`,
+      price: 1000 + (i % 3),
+      cost: 0,
+      active: true,
+    }));
+    await db.insert(products).values(rows);
+    await changeStock(db, store.id, rows[300]!.id, 9, "");
+
+    const seen = new Set<string>();
+    for (let page = 1; page <= 22; page++) {
+      const result = await pageOfProducts(db, store.id, "", list(page, "price"));
+      expect(result.info).toEqual({ page, pages: 22, total: 430 });
+      for (const row of result.rows) seen.add(row.id);
+    }
+    expect(seen.size).toBe(430);
+    expect((await pageOfProducts(db, store.id, "", list(1, "stock", true))).rows[0]).toMatchObject({
+      name: "Barang 300",
+      stock: 9,
+    });
+    expect((await pageOfProducts(db, store.id, "", list(999))).info.page).toBe(22);
+    expect((await pageOfProducts(db, store.id, "%", list(1))).rows).toHaveLength(1);
+    expect((await pageOfProducts(db, store.id, "barang 04", list(1))).info.total).toBe(10);
+
+    const downloaded: Array<string> = [];
+    let after: string | null = null;
+    do {
+      const page: Awaited<ReturnType<typeof getCatalogPage>> = await getCatalogPage(db, store.id, after);
+      expect(page.items.length).toBeLessThanOrEqual(200);
+      downloaded.push(...page.items.map((item) => item.id));
+      after = page.next;
+    } while (after);
+    expect(new Set(downloaded).size).toBe(430);
+    expect(downloaded).toHaveLength(430);
+  });
+  it("transaksi dibagi per 20", async () => {
+    await applyEvents(
+      db,
+      device,
+      Array.from({ length: 21 }, () => sale()),
+    );
+    expect((await pageOfSales(db, store, "2026-12-22", list(1))).rows).toHaveLength(20);
+    const last = await pageOfSales(db, store, "2026-12-22", list(2, "total"));
+    expect(last.rows).toHaveLength(1);
+    expect(last.info).toEqual({ page: 2, pages: 2, total: 21 });
+  });
+  it("isi URL yang aneh diabaikan", () => {
+    const parse = (query: string) => parseListParams(new URLSearchParams(query), ["name"]);
+    expect(parse("page=-1&sort=pin_hash")).toEqual(list(1));
+    expect(parse("page=1e99&sort=name&dir=desc")).toEqual(list(1, "name", true));
+    expect(parse("page=3")).toEqual(list(3));
+  });
+});
+
+describe("foto produk", () => {
+  const picture = (width: number, height: number) =>
+    sharp({ create: { width, height, channels: 3, background: "#c33" } });
+  const compress = (input: Buffer) => compressImage(store.id, input);
+
+  it("selalu dikecilkan jadi WebP, dan metadata lokasi dibuang", async () => {
+    const photo = await picture(3000, 2000)
+      .withExif({ IFD0: { Copyright: "RAHASIA" }, IFD3: { GPSLatitude: "6/1 12/1 0/1" } })
+      .jpeg()
+      .toBuffer();
+    expect(photo.includes("RAHASIA")).toBe(true);
+    const output = await compress(photo);
+    const info = await sharp(output).metadata();
+    expect(info).toMatchObject({ format: "webp", width: 512, height: 341 });
+    expect(info.exif).toBeUndefined();
+    expect(output.includes("RAHASIA")).toBe(false);
+
+    const noise = await sharp({
+      create: { width: 1500, height: 1500, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 60 } },
+    } as SharpOptions)
+      .png()
+      .toBuffer();
+    expect((await compress(noise)).length).toBeLessThan(150 * 1024);
+  });
+  it("tolak yang bukan foto dan gambar raksasa", async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script/></svg>');
+    const gif = await picture(9, 9).gif().toBuffer();
+    const huge = await picture(6000, 5000).png().toBuffer();
+    expect(huge.length).toBeLessThan(1_000_000);
+    const broken = (await picture(900, 900).jpeg().toBuffer()).subarray(0, 700);
+    for (const bad of [svg, gif, huge, broken, Buffer.from("halo"), Buffer.alloc(0)]) {
+      await expect(compress(bad)).rejects.toThrow(ImageError);
+    }
+    const request = (size: number) =>
+      new Request("http://x/", { method: "POST", body: new Uint8Array(size) });
+    await expect(readLimited(request(101), 100)).rejects.toThrow("8 MB");
+    expect((await (await readLimited(request(100), 100)).arrayBuffer()).byteLength).toBe(100);
+  });
+  it("cuma bisa dibuka dan diubah warungnya sendiri", async () => {
+    const values = { name: "Teh", sku: null, price: 4000, cost: 2000, active: true };
+    const id = await saveProduct(db, store.id, null, values, 5);
+    const before = await getCatalogVersion(db, store.id);
+    expect((await getProduct(db, store.id, id))?.imageId).toBeNull();
+    const data = await compress(await picture(50, 50).png().toBuffer());
+    const imageId = (await setProductImage(db, store.id, id, data))!;
+    expect(await getCatalogVersion(db, store.id)).not.toBe(before);
+    expect(await getProduct(db, store.id, id)).toMatchObject({ imageId, stock: 5 });
+
+    const image = await imageResponse(db, store.id, imageId);
+    expect(image.headers.get("Content-Type")).toBe("image/webp");
+    expect(image.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(Buffer.from(await image.arrayBuffer()).equals(data)).toBe(true);
+    expect((await imageResponse(db, randomUUID(), imageId)).status).toBe(404);
+    expect((await imageResponse(db, store.id, "../../etc")).status).toBe(404);
+    await expect(setProductImage(db, randomUUID(), id, data)).rejects.toThrow("tidak ditemukan");
+
+    const replaced = await setProductImage(db, store.id, id, data);
+    expect(replaced).not.toBe(imageId);
+    expect((await imageResponse(db, store.id, imageId)).status).toBe(404);
+    await setProductImage(db, store.id, id, null);
+    expect((await getProduct(db, store.id, id))?.imageId).toBeNull();
   });
 });
 
@@ -273,12 +413,12 @@ describe("sync", () => {
       },
     });
     await applyEvents(db, device, [product, stock, s]);
-    expect((await listProducts(db, store.id))[0]?.stock).toBe(8);
+    expect((await getCatalogPage(db, store.id, null)).items[0]?.stock).toBe(8);
     expect((await applyEvents(db, device, [voided(), voided()])).results.map((r) => r.status)).toEqual([
       "ACCEPTED",
       "REJECTED",
     ]);
-    expect((await listProducts(db, store.id))[0]?.stock).toBe(10);
+    expect((await getCatalogPage(db, store.id, null)).items[0]?.stock).toBe(10);
     expect((await dailySummary(db, store, "2026-12-22")).revenue).toBe(0);
   });
   it("toko lain tidak bisa void transaksi toko ini", async () => {

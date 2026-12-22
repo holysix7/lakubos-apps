@@ -29,6 +29,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-router": "^8.5.5",
+    "sharp": "^0.35.6",
     "zod": "catalog:"
   },
   "devDependencies": {

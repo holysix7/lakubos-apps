@@ -51,6 +51,8 @@ const MIGRATIONS: Array<Array<string>> = [
     `UPDATE users SET active = 0, pin_hash = ''`,
     `DELETE FROM settings WHERE key = 'storeName'`,
   ],
+  // Isi fotonya ada di server. HP cuma mencatat ID-nya.
+  [`ALTER TABLE products ADD COLUMN image_id TEXT`],
 ];
 
 export async function migrate(ctx: Ctx): Promise<void> {
