@@ -364,6 +364,7 @@ Halaman di `protected` harus punya `loader`, supaya sesi tetap dicek saat pindah
 
 - `loader` mengisi data awal, jadi halaman langsung tampil dari server.
 - React Query mengambil alih cache itu dan menyegarkan omzet serta transaksi hari ini tiap 10 detik lewat `/live/*`. Tab yang tidak dilihat berhenti meminta data.
+- Grafik di Ringkasan dijumlahkan per tanggal oleh Postgres menurut zona waktu warung, maksimal 92 hari. Transaksi yang dibatalkan tidak dihitung.
 - Daftar produk dan transaksi dibagi 20 baris per halaman. Halaman, urutan, dan pencarian ada di URL dan dikerjakan Postgres. Di HP, daftar dibaca dari SQLite 20 baris per 20 baris saat digulir. Pencarian produk jalan 300 ms setelah berhenti mengetik.
 - Halaman lain (produk, HP kasir) cukup pakai `loader` dan `action`. Jangan pakai React Query untuk data yang tidak perlu update sendiri.
 

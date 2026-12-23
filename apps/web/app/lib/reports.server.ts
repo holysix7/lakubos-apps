@@ -14,6 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { Store } from "./auth.server";
+import { daysBetween } from "./day-range";
 import type { Db } from "./db.server";
 import { type ListParams, PAGE_SIZE, pageInfo } from "./list-params";
 import { productImages, products, saleItems, sales, shifts, stockMovements } from "./schema.server";
@@ -29,21 +30,25 @@ export function parseDay(value: string | null, fallback: string): string {
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(value) ? value : fallback;
 }
 
-function onDay(store: Store, day: string) {
-  const start = Date.parse(`${day}T00:00:00Z`) - store.utcOffsetMinutes * 60_000;
+function inRange(store: Store, from: string, to: string) {
+  const at = (day: string) => Date.parse(`${day}T00:00:00Z`) - store.utcOffsetMinutes * 60_000;
   return and(
     eq(sales.storeId, store.id),
-    gte(sales.createdAt, new Date(start).toISOString()),
-    lt(sales.createdAt, new Date(start + 86_400_000).toISOString()),
+    gte(sales.createdAt, new Date(at(from)).toISOString()),
+    lt(sales.createdAt, new Date(at(to) + 86_400_000).toISOString()),
   );
 }
+
+const onDay = (store: Store, day: string) => inRange(store, day, day);
 
 /** Hasil SUM di Postgres datang sebagai teks, jadi diubah ke angka di sini. */
 const total = (value: unknown) => sql<number>`COALESCE(SUM(${value}), 0)`.mapWith(Number);
 
-export async function dailySummary(db: Db, store: Store, day: string) {
-  const paid = and(onDay(store, day), eq(sales.status, "PAID"));
-  const ofSale = and(eq(sales.storeId, saleItems.storeId), eq(sales.id, saleItems.saleId));
+const ofSale = and(eq(sales.storeId, saleItems.storeId), eq(sales.id, saleItems.saleId));
+
+/** Tanpa `to`, yang dihitung cuma satu hari. */
+export async function salesSummary(db: Db, store: Store, from: string, to = from) {
+  const paid = and(inRange(store, from, to), eq(sales.status, "PAID"));
   const qty = total(saleItems.qty);
   const name = max(saleItems.name);
   const [[totals], [sold], top] = await Promise.all([
@@ -69,6 +74,32 @@ export async function dailySummary(db: Db, store: Store, day: string) {
   const { cost, items } = sold!;
   return { transactions, revenue, items, grossProfit: revenue - cost, top };
 }
+
+/** Satu baris per tanggal lokal toko, termasuk tanggal yang tidak ada penjualannya. */
+export async function salesTrend(db: Db, store: Store, from: string, to: string) {
+  const paid = and(inRange(store, from, to), eq(sales.status, "PAID"));
+  const day = sql<string>`to_char((${sales.createdAt} + make_interval(mins => ${store.utcOffsetMinutes}::int)) AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+  const [totals, costs] = await Promise.all([
+    db
+      .select({ day, transactions: count(), revenue: total(sales.total) })
+      .from(sales)
+      .where(paid)
+      .groupBy(sql`1`),
+    db
+      .select({ day, cost: total(sql`${saleItems.cost} * ${saleItems.qty}`) })
+      .from(saleItems)
+      .innerJoin(sales, ofSale)
+      .where(paid)
+      .groupBy(sql`1`),
+  ]);
+  const totalOf = new Map(totals.map((row) => [row.day, row]));
+  const costOf = new Map(costs.map((row) => [row.day, row.cost]));
+  return daysBetween(from, to).map((date) => {
+    const { transactions, revenue } = totalOf.get(date) ?? { transactions: 0, revenue: 0 };
+    return { day: date, transactions, revenue, grossProfit: revenue - (costOf.get(date) ?? 0) };
+  });
+}
+export type TrendDay = Awaited<ReturnType<typeof salesTrend>>[number];
 
 const salesOfDay = (db: Db, store: Store, day: string) =>
   db

@@ -5,6 +5,8 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import sharp, { type SharpOptions } from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loginOwner, registerOwner, type Store } from "~/lib/auth.server";
+import { compactNumber, niceTicks } from "~/lib/chart-scale";
+import { dayText, parseRange } from "~/lib/day-range";
 import type { Db } from "~/lib/db.server";
 import { compressImage, ImageError, imageResponse, readLimited, setProductImage } from "~/lib/images.server";
 import { parseListParams } from "~/lib/list-params";
@@ -16,12 +18,13 @@ import {
   saveProduct,
 } from "~/lib/products.server";
 import {
-  dailySummary,
   listSales,
   pageOfProducts,
   pageOfSales,
   parseDay,
   salesCsv,
+  salesSummary,
+  salesTrend,
 } from "~/lib/reports.server";
 import { devices, products, stores, webhookEvents } from "~/lib/schema.server";
 import {
@@ -219,6 +222,61 @@ describe("produk dari web", () => {
   });
 });
 
+describe("grafik per tanggal", () => {
+  it("dikelompokkan menurut tanggal toko, tanpa yang batal, dan hari kosong tetap ada", async () => {
+    const wrong = sale({ createdAt: "2026-12-20T05:00:00.000Z" });
+    await applyEvents(db, device, [
+      // 23.59 dan 00.00 WIB, jadi jatuh di dua tanggal.
+      sale({ createdAt: "2026-12-20T16:59:59.000Z" }),
+      sale({ createdAt: "2026-12-21T17:00:00.000Z" }),
+      sale(),
+      wrong,
+    ]);
+    const voided = {
+      id: randomUUID(),
+      type: "SALE_VOIDED",
+      payload: {
+        saleId: wrong.payload.id,
+        reason: "x",
+        approvedBy: "Bos",
+        voidedAt: "2026-12-20T06:00:00.000Z",
+      },
+    };
+    await applyEvents(db, device, [voided]);
+    const trend = await salesTrend(db, store, "2026-12-19", "2026-12-22");
+    expect(trend).toEqual([
+      { day: "2026-12-19", transactions: 0, revenue: 0, grossProfit: 0 },
+      { day: "2026-12-20", transactions: 1, revenue: 9500, grossProfit: 3500 },
+      { day: "2026-12-21", transactions: 0, revenue: 0, grossProfit: 0 },
+      { day: "2026-12-22", transactions: 2, revenue: 19000, grossProfit: 7000 },
+    ]);
+    expect(await salesSummary(db, store, "2026-12-19", "2026-12-22")).toMatchObject({
+      transactions: 3,
+      revenue: 28500,
+      grossProfit: 10500,
+    });
+    const other = { ...store, id: randomUUID() };
+    expect((await salesTrend(db, other, "2026-12-22", "2026-12-22"))[0]?.revenue).toBe(0);
+  });
+  it("rentang dari URL dirapikan", () => {
+    const parse = (query: string) => parseRange(new URLSearchParams(query), "2026-12-22");
+    expect(parse("")).toMatchObject({ from: "2026-12-16", to: "2026-12-22", preset: 7 });
+    expect(parse("range=30")).toMatchObject({ from: "2026-11-23", preset: 30 });
+    expect(parse("range=9999&from=2026-02-31&to=x")).toMatchObject({ preset: 7 });
+    expect(parse("from=2026-12-10&to=2026-12-01")).toMatchObject({ from: "2026-12-01", to: "2026-12-10" });
+    expect(parse("from=2027-01-01&to=2027-02-01")).toMatchObject({ from: "2026-12-22", to: "2026-12-22" });
+    expect(parse("from=0001-01-01&to=2026-12-22")).toMatchObject({ from: "2026-09-22", clipped: true });
+    expect(dayText("2026-12-22")).toBe("Sel, 22 Des 2026");
+  });
+  it("garis bantu bulat dan selalu memuat nol", () => {
+    expect(niceTicks([0, 45_000])).toEqual([0, 20_000, 40_000, 60_000]);
+    expect(niceTicks([-3, 5])).toEqual([-4, -2, 0, 2, 4, 6]);
+    expect(niceTicks([0])).toEqual([0, 1]);
+    expect(niceTicks([1])).toEqual([0, 1]);
+    expect([1_500_000, -20_000, 500].map(compactNumber)).toEqual(["1,5 jt", "-20 rb", "500"]);
+  });
+});
+
 describe("daftar per halaman", () => {
   const list = (page: number, sort: string | null = null, desc = false) => ({ page, sort, desc });
 
@@ -350,13 +408,13 @@ describe("sync", () => {
     expect((await applyEvents(db, device, [e])).results[0]?.status).toBe("ACCEPTED");
     expect((await applyEvents(db, device, [e])).results[0]?.status).toBe("DUPLICATE");
     // 18.00 UTC = 01.00 WIB hari berikutnya
-    expect(await dailySummary(db, store, "2026-12-22")).toMatchObject({
+    expect(await salesSummary(db, store, "2026-12-22")).toMatchObject({
       transactions: 1,
       revenue: 9500,
       grossProfit: 3500,
       items: 2,
     });
-    expect((await dailySummary(db, store, "2026-12-21")).transactions).toBe(0);
+    expect((await salesSummary(db, store, "2026-12-21")).transactions).toBe(0);
   });
   it("tolak total yang dimanipulasi tanpa menahan event lain", async () => {
     const [bad, broken, good] = [sale({ total: 1 }), { id: randomUUID(), type: "NGAWUR" }, sale()];
@@ -376,7 +434,7 @@ describe("sync", () => {
     const big = 900_000_000_000;
     const items = [{ id: randomUUID(), productId: randomUUID(), name: "Emas", price: big, cost: 1, qty: 1 }];
     await applyEvents(db, device, [sale({ discount: 0, total: big, paid: big, items })]);
-    expect((await dailySummary(db, store, "2026-12-22")).revenue).toBe(big);
+    expect((await salesSummary(db, store, "2026-12-22")).revenue).toBe(big);
     expect((await listSales(db, store, "2026-12-22"))[0]).toMatchObject({
       total: big,
       createdAt: "2026-12-21T18:00:00.000Z",
@@ -419,7 +477,7 @@ describe("sync", () => {
       "REJECTED",
     ]);
     expect((await getCatalogPage(db, store.id, null)).items[0]?.stock).toBe(10);
-    expect((await dailySummary(db, store, "2026-12-22")).revenue).toBe(0);
+    expect((await salesSummary(db, store, "2026-12-22")).revenue).toBe(0);
   });
   it("toko lain tidak bisa void transaksi toko ini", async () => {
     const s = sale();

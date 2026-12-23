@@ -9,16 +9,17 @@ import type { Route } from "./+types/dashboard";
 
 export const meta: Route.MetaFunction = () => [{ title: "Ringkasan | Lakubos" }];
 
-export async function loader({ context }: Route.LoaderArgs) {
+export async function loader({ request, context }: Route.LoaderArgs) {
   const store = context.get(storeContext);
-  const state = dehydrateData(dashboardQuery(store.id).queryKey, await loadDashboard(getDb(), store));
-  return { storeId: store.id, state };
+  const data = await loadDashboard(getDb(), store, new URL(request.url).searchParams);
+  const { query } = data.range;
+  return { storeId: store.id, query, state: dehydrateData(dashboardQuery(store.id, query).queryKey, data) };
 }
 
 export default function Dashboard({ loaderData }: Route.ComponentProps) {
   return (
     <HydrationBoundary state={loaderData.state}>
-      <DashboardOverview storeId={loaderData.storeId} />
+      <DashboardOverview storeId={loaderData.storeId} query={loaderData.query} />
     </HydrationBoundary>
   );
 }

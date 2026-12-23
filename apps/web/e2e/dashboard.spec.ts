@@ -135,12 +135,36 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
 
   // Dashboard sudah terbuka duluan, lalu HP mengirim data. Angkanya harus berubah tanpa refresh.
   await page.getByRole("link", { name: "Ringkasan" }).click();
-  await expect(page.getByText("Rp0", { exact: true })).toBeVisible();
+  const today = page.getByRole("region", { name: "Hari ini" });
+  await expect(today.getByText("Rp0", { exact: true })).toBeVisible();
+  await expect(page.getByText("Belum ada penjualan di rentang tanggal ini.").first()).toBeVisible();
   const { results } = await api.sync(dayOfSales());
   expect(results.every((result) => result.status === "ACCEPTED")).toBe(true);
-  await expect(page.getByText("Rp45.000", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(today.getByText("Rp45.000", { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/1 transaksi, 3 barang laku, laba kotor Rp21\.000/)).toBeVisible();
   await expect(page.getByRole("cell", { name: "-Rp1.000" })).toBeVisible();
+
+  // Grafik per tanggal: ganti ukuran, ganti rentang, lalu buka transaksi dari batangnya.
+  const chart = page.getByRole("figure");
+  const bars = chart.getByRole("link");
+  await expect(bars).toHaveCount(7);
+  await expect(bars.last()).toHaveAccessibleName(/: Rp45\.000$/);
+  await page.getByRole("button", { name: /^Laba kotor/ }).click();
+  await expect(bars.last()).toHaveAccessibleName(/: Rp21\.000$/);
+  await page.getByRole("link", { name: "30 hari" }).click();
+  await expect(bars).toHaveCount(30);
+  await bars.last().focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(bars.nth(28)).toBeFocused();
+  await page.getByText("Lihat angka per tanggal").click();
+  await expect(page.getByRole("cell", { name: "Rp21.000" })).toBeVisible();
+  await page.getByLabel("Dari tanggal").fill("2020-01-01");
+  await page.getByRole("button", { name: "Lihat", exact: true }).click();
+  await expect(bars).toHaveCount(92);
+  await expect(page.getByText(/^Maksimal 92 hari/)).toBeVisible();
+  await bars.last().click();
+  await expect(page).toHaveURL(/\/sales\?day=/);
+  await expect(page.getByRole("cell", { name: "0001" })).toBeVisible();
 
   await page.getByRole("link", { name: "Produk" }).click();
   const firstProduct = page.getByRole("row").nth(1);
@@ -260,7 +284,7 @@ test("daftar, hubungkan HP, terima data, lalu naik ke Pro", async ({ page, reque
   await page.getByRole("link", { name: "Ringkasan" }).click();
   await page.route("**/live/**", (route) => route.abort());
   await expect(page.getByRole("status")).toContainText("Koneksi putus", { timeout: 15_000 });
-  await expect(page.getByText("Rp45.000", { exact: true })).toBeVisible();
+  await expect(today.getByText("Rp45.000", { exact: true })).toBeVisible();
   await page.unroute("**/live/**");
 
   // HP keluar dari warung: tokennya langsung mati.

@@ -15,10 +15,10 @@ async function fetchLive<T>(path: string, signal: AbortSignal): Promise<T> {
 }
 
 // ID toko masuk ke key supaya data tidak tertukar kalau browser yang sama login ke toko lain.
-export const dashboardQuery = (storeId: string) =>
+export const dashboardQuery = (storeId: string, query: string) =>
   queryOptions({
-    queryKey: ["dashboard", storeId],
-    queryFn: ({ signal }) => fetchLive<DashboardData>("/live/dashboard", signal),
+    queryKey: ["dashboard", storeId, query],
+    queryFn: ({ signal }) => fetchLive<DashboardData>(`/live/dashboard?${query}`, signal),
     refetchInterval: REFRESH_MS,
   });
 

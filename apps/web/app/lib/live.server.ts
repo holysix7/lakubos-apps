@@ -1,18 +1,31 @@
 import { PLAN_LIMITS } from "@lakubos/core";
 import { type Store, storeHasDevice } from "./auth.server";
+import { parseRange } from "./day-range";
 import type { Db } from "./db.server";
 import { parseListParams } from "./list-params";
-import { dailySummary, listShifts, pageOfSales, parseDay, SALE_SORTABLE, storeToday } from "./reports.server";
+import {
+  listShifts,
+  pageOfSales,
+  parseDay,
+  SALE_SORTABLE,
+  salesSummary,
+  salesTrend,
+  storeToday,
+} from "./reports.server";
 import { getEntitlement } from "./subscription.server";
 
 /** Dipakai loader halaman dan route /live, jadi bentuk datanya pasti sama. */
-export async function loadDashboard(db: Db, store: Store) {
-  const [summary, shifts, hasDevice] = await Promise.all([
-    dailySummary(db, store, storeToday(store)),
+export async function loadDashboard(db: Db, store: Store, search: URLSearchParams) {
+  const today = storeToday(store);
+  const range = parseRange(search, today);
+  const [summary, period, trend, shifts, hasDevice] = await Promise.all([
+    salesSummary(db, store, today),
+    salesSummary(db, store, range.from, range.to),
+    salesTrend(db, store, range.from, range.to),
     listShifts(db, store.id),
     storeHasDevice(db, store.id),
   ]);
-  return { summary, shifts, hasDevice, offset: store.utcOffsetMinutes };
+  return { today, summary, range, period, trend, shifts, hasDevice, offset: store.utcOffsetMinutes };
 }
 export type DashboardData = Awaited<ReturnType<typeof loadDashboard>>;
 

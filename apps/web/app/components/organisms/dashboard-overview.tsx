@@ -1,19 +1,22 @@
 import { formatRupiah } from "@lakubos/core";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useNavigation } from "react-router";
 import { dashboardQuery } from "~/lib/live-queries";
 import { SectionTitle } from "../atoms/heading";
 import { Panel } from "../atoms/panel";
 import { LiveStatus } from "../molecules/live-status";
+import { RangeFilter } from "../molecules/range-filter";
+import { SalesTrend } from "./sales-trend";
 import { ShiftsTable } from "./shifts-table";
 import { TopProducts } from "./top-products";
 
-export function DashboardOverview({ storeId }: { storeId: string }) {
-  const query = useQuery(dashboardQuery(storeId));
+export function DashboardOverview({ storeId, query: params }: { storeId: string; query: string }) {
+  const query = useQuery(dashboardQuery(storeId, params));
+  const loading = useNavigation().location?.pathname === "/dashboard";
   if (!query.data) return null;
-  const { summary, shifts, offset, hasDevice } = query.data;
+  const { today, summary, range, period, trend, shifts, offset, hasDevice } = query.data;
   return (
-    <div className="grid gap-8">
+    <div className="grid grid-cols-1 gap-8">
       {!hasDevice && (
         <Panel>
           <p className="p-4">
@@ -24,18 +27,25 @@ export function DashboardOverview({ storeId }: { storeId: string }) {
           </p>
         </Panel>
       )}
-      <section>
+      <section aria-label="Hari ini">
         <h1 className="text-muted">Omzet hari ini</h1>
-        <p className="font-extrabold text-5xl tabular-nums">{formatRupiah(summary.revenue)}</p>
+        <p className="font-extrabold text-5xl">{formatRupiah(summary.revenue)}</p>
         <p className="mt-2 mb-3">
           {summary.transactions} transaksi, {summary.items} barang laku, laba kotor{" "}
           {formatRupiah(summary.grossProfit)}
         </p>
         <LiveStatus query={query} offset={offset} />
       </section>
-      <section>
-        <SectionTitle>Paling laris hari ini</SectionTitle>
-        <TopProducts items={summary.top} />
+      <section aria-label="Penjualan per tanggal" className={loading ? "opacity-60" : ""}>
+        <SectionTitle>Penjualan per tanggal</SectionTitle>
+        <div className="grid grid-cols-1 gap-4">
+          <RangeFilter range={range} today={today} />
+          <SalesTrend trend={trend} totals={period} />
+        </div>
+        <div className="mt-8">
+          <SectionTitle>Paling laris di rentang ini</SectionTitle>
+          <TopProducts items={period.top} />
+        </div>
       </section>
       <section>
         <SectionTitle>Shift terakhir</SectionTitle>

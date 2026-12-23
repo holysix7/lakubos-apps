@@ -6,5 +6,7 @@
   --color-paper: #f7f5f0;
   --color-surface: #ffffff;
   --color-laku: #ffc21a;
+  /* Isi grafik. Kuning laku terlalu pucat di atas putih, jadi dipakai versi gelapnya. */
+  --color-chart: #b57900;
   --color-danger: #b3261e;
 }
